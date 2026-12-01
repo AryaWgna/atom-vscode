@@ -1,14 +1,17 @@
 <div align="center">
 
+<p align="center">
+  <strong>🇬🇧 English</strong> · <a href="README.id.md">🇮🇩 Bahasa Indonesia</a>
+</p>
+
 <img src="site/og-image.png" alt="Atom: a pixel mascot for Google Antigravity, app and CLI" width="760">
 
-# Atom - a prompt-bar mascot for Antigravity
+# Atom - a prompt-bar mascot for Antigravity (VS Code Extension Edition)
 
 <p align="center">
-  <img src="https://img.shields.io/github/stars/Arnav8452/atom?style=flat&logo=github" alt="GitHub stars" height="20">
+  <a href="https://github.com/Arnav8452/atom"><img src="https://img.shields.io/badge/Upstream-Arnav8452%2Fatom-28baf8?logo=github" alt="Upstream Arnav8452/atom" height="20"></a>
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" height="20">
-  <img src="https://github.com/Arnav8452/atom/actions/workflows/ci.yml/badge.svg" alt="CI" height="20">
-  <img src="https://github.com/Arnav8452/atom/actions/workflows/codeql.yml/badge.svg" alt="CodeQL" height="20">
+  <img src="https://github.com/AryaWgna/atom-vscode/actions/workflows/ci.yml/badge.svg" alt="CI" height="20">
   <img src="https://img.shields.io/badge/Python-3%20stdlib--only-3776AB?logo=python&logoColor=white" alt="Python 3 stdlib" height="20">
   <img src="https://img.shields.io/badge/OS-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey" alt="Platforms" height="20">
 </p>
@@ -20,11 +23,19 @@
 <br>
 <br>
 
-<p align="center">A tiny, zero-dependency pixel companion that sits on the prompt bar in the <strong>Antigravity desktop app</strong> and reacts in real time to what the agent is doing.</p>
+<p align="center">A tiny, zero-dependency pixel companion that sits on the prompt bar in the <strong>Antigravity VS Code Extension</strong>, <strong>Antigravity desktop app</strong>, and <strong>Antigravity CLI (<code>agy</code>)</strong> and reacts in real time to what the agent is doing.</p>
 
-<p align="center">If Atom made you smile, a ⭐ helps others find it.</p>
+<p align="center">If Atom made you smile, please ⭐ the original project at <a href="https://github.com/Arnav8452/atom">Arnav8452/atom</a>!</p>
 
 </div>
+
+> [!NOTE]
+> **Fork & Credits:** This repository ([AryaWgna/atom-vscode](https://github.com/AryaWgna/atom-vscode)) is an open-source fork of **[Arnav8452/atom](https://github.com/Arnav8452/atom)** ([arnav8452.github.io/atom](https://arnav8452.github.io/atom/)) created by **[Arnav8452](https://github.com/Arnav8452)** and driven by the **[r/google_antigravity](https://www.reddit.com/r/google_antigravity/)** community (including [Omkar Joshi](https://github.com/OmkarJ212), [the-kringel](https://github.com/the-kringel), [Rohan Gadakh](https://github.com/rohangadakh), and all original skin ideators). All credit for Atom's art, animations, skins, hooks, and architecture belongs to the original authors.
+>
+> **What this fork adds for VS Code Extension users:**
+> - **Antigravity VS Code Extension (`google.google-antigravity`) support:** Extends CDP target discovery & attachment in `atom_launch.py` to localhost `iframe` and `webview` targets (`127.0.0.1` / `localhost`), so Atom mounts directly onto the Antigravity sidebar prompt bar inside VS Code.
+> - **Automatic `Code.exe` fallback on Windows:** Automatically detects Microsoft VS Code (`Code.exe`) and creates a **`Visual Studio Code (Atom)`** launcher with the official VS Code icon when standalone `Antigravity.exe` is not installed (while staying 100% compatible with standalone Antigravity Desktop and `agy` CLI).
+> - **Optional Start-Menu-only install:** Pass `-NoDesktopShortcut` (or `ATOM_NO_DESKTOP_SHORTCUT=1`) to `install.ps1` to skip adding a Desktop shortcut.
 
 **New: skins!** Right-click on Atom to open **Atom Lab** and explore the new skins :D
 (Atom V2, Cozy Chibi, base qt. and the Nobility Outfits). Want to make your own? See [MAKING_SKINS.md](MAKING_SKINS.md).
@@ -63,7 +74,8 @@ were ideated by members there; see [Community & Credits](#community--credits).
 
 ## Contents
 
-- [Install & Download](#install--download)
+- [Install & Usage (VS Code Extension)](#install--usage-vs-code-extension)
+- [Install (Antigravity Desktop App)](#install-antigravity-desktop-app)
 - [Atom for Antigravity CLI](#atom-for-antigravity-cli)
 - [States (19 code-generated states)](#states-19-code-generated-states)
 - [How it works](#how-it-works)
@@ -74,75 +86,98 @@ were ideated by members there; see [Community & Credits](#community--credits).
 - [Contributing & Community](#contributing--community)
 - [Tests](#tests)
 
-## Install & Download
+## Install & Usage (VS Code Extension)
 
-**Runtime requirements:** Python 3 only (zero pip dependencies; `git` optional if downloading a release zip).
+**Runtime requirements:** Python 3 only (zero pip dependencies; `git` optional if downloading a release zip) + VS Code with the **Google Antigravity** extension (`google.google-antigravity`).
+
+### How usage in VS Code works
+
+Because VS Code isolates extension webviews inside a sandboxed `iframe` with no extension API to render overlays onto another extension's prompt bar, Atom uses a lightweight local launcher (`atom_launch.py`) instead of modifying VS Code:
+
+1. **Global across all projects:** Hooks are installed globally in `~/.gemini/config/plugins/atom`, so Atom works in every workspace/folder you open.
+2. **Start VS Code once via the Atom shortcut:** Fully close all open VS Code windows (`File -> Exit`), then open **`Visual Studio Code (Atom)`** from your Start Menu *(tip: right-click -> **Pin to taskbar**)*.
+3. **Normal workflow after launch:** Once that VS Code session is running, opening folders via *"Open with Code"*, `Ctrl+Shift+N`, or `code <folder>` automatically reuses the running session and keeps Atom active.
+4. **Zero modification to VS Code:** Neither `Code.exe` nor the Antigravity extension files are modified. Opening your regular VS Code shortcut runs VS Code normally without Atom.
+
+### Windows (PowerShell) — One-line install
+
+**Start Menu only (no Desktop shortcut):**
+
+```powershell
+$env:ATOM_NO_DESKTOP_SHORTCUT=1; irm https://raw.githubusercontent.com/AryaWgna/atom-vscode/main/install.ps1 | iex
+```
+
+**Start Menu + Desktop shortcut:**
+
+```powershell
+irm https://raw.githubusercontent.com/AryaWgna/atom-vscode/main/install.ps1 | iex
+```
+
+### Windows (PowerShell) — From a Git clone
+
+```powershell
+git clone https://github.com/AryaWgna/atom-vscode.git
+cd atom-vscode
+.\install.ps1 -NoDesktopShortcut   # Start Menu only (omit flag to also create a Desktop shortcut)
+```
+
+*(Keep the cloned folder as long as Atom is installed; the Start Menu shortcut runs `pythonw.exe` on `atom_launch.py` inside it.)*
+
+### macOS & Linux (VS Code Extension)
+
+Point `ANTIGRAVITY_BIN` to VS Code's Electron binary (not the `code` shell wrapper) when starting `atom_launch.py`:
+
+```bash
+git clone https://github.com/AryaWgna/atom-vscode.git && cd atom-vscode
+# macOS:
+ANTIGRAVITY_BIN="/Applications/Visual Studio Code.app/Contents/MacOS/Electron" python3 atom_launch.py
+# Linux (adjust path if installed via tarball/snap/flatpak):
+ANTIGRAVITY_BIN="/usr/share/code/code" python3 atom_launch.py
+```
+
+`atom_launch.py` automatically links the hooks plugin into `~/.gemini/config/plugins/atom` on first run.
+
+---
+
+## Install (Antigravity Desktop App)
+
+This fork remains 100% compatible with the standalone **Antigravity Desktop App** (`Antigravity.exe` is automatically preferred when installed). If you only use the standalone desktop app, you can also install directly from upstream **[Arnav8452/atom](https://github.com/Arnav8452/atom)**.
 
 ### Easy Install (Paste into Antigravity)
 
 Want Antigravity to set it up for you? Copy this prompt and paste it into chat:
 
 ```text
-Install https://github.com/Arnav8452/atom for my OS and verify setup.
+Install https://github.com/AryaWgna/atom-vscode for my OS and verify setup.
 ```
 
 > [!TIP]
-> Make sure Antigravity is **fully quit** before launching the Atom shortcut - on **Windows/Linux** check the system tray, and on **macOS** press `Cmd+Q` (or Quit from the Dock) instead of just closing the window.
+> Make sure Antigravity / VS Code is **fully quit** before launching the Atom shortcut - on **Windows/Linux** check the system tray and close all windows, and on **macOS** press `Cmd+Q` (or Quit from the Dock) instead of just closing the window.
 
 - **Linux:** Plugin `~/.gemini/config/plugins/atom` · Launcher `~/.local/share/applications/antigravity.desktop`
   - Command: `curl -fsSL https://raw.githubusercontent.com/Arnav8452/atom/main/install.sh | bash`
 - **macOS:** Plugin `~/.gemini/config/plugins/atom` · Launcher `~/Applications/Antigravity (Atom).app`
   - Command: `curl -fsSL https://raw.githubusercontent.com/Arnav8452/atom/main/install.sh | bash`
-- **Windows:** Plugin `%USERPROFILE%\.gemini\config\plugins\atom` · Shortcut `Antigravity (Atom)` (Start Menu & Desktop)
-  - Command: `irm https://raw.githubusercontent.com/Arnav8452/atom/main/install.ps1 | iex`
+- **Windows:** Plugin `%USERPROFILE%\.gemini\config\plugins\atom` · Shortcut `Antigravity (Atom)` or `Visual Studio Code (Atom)`
+  - Command: `irm https://raw.githubusercontent.com/AryaWgna/atom-vscode/main/install.ps1 | iex`
 
-**Environment overrides:** `ATOM_REPO`, `ATOM_DIR`, `ATOM_HOME` (default `~/.antigravity-atom`), `ANTIGRAVITY_BIN`, `ANTIGRAVITY_PLUGINS_DIR`. See [`AGENTS.md`](.agents/rules/AGENTS.md) for full details.
+**Environment overrides:** `ATOM_REPO`, `ATOM_DIR`, `ATOM_HOME` (default `~/.antigravity-atom`), `ATOM_NO_DESKTOP_SHORTCUT`, `ANTIGRAVITY_BIN`, `ANTIGRAVITY_PLUGINS_DIR`. See [`AGENTS.md`](.agents/rules/AGENTS.md) for full details.
 
-**Antigravity CLI (`agy`) users:** run `agy plugin install https://github.com/Arnav8452/atom`, then `python3 ~/.gemini/config/plugins/atom/atom_cli_setup.py`, and restart `agy`. If desktop Atom is already installed, only the second command is needed. See [CLI.md](CLI.md).
+**Antigravity CLI (`agy`) users:** run `agy plugin install https://github.com/Arnav8452/atom`, then `python3 ~/.gemini/config/plugins/atom/atom_cli_setup.py`, and restart `agy`. If desktop/VS Code Atom is already installed, only the second command is needed. See [CLI.md](CLI.md).
 
 ---
 
-### Option 1: One-line remote install (recommended)
-
-**Linux & macOS:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Arnav8452/atom/main/install.sh | bash
-```
-
-**Windows (PowerShell):**
-
-```powershell
-irm https://raw.githubusercontent.com/Arnav8452/atom/main/install.ps1 | iex
-```
-
-*(Prefer to inspect before running? Download `install.sh` / `install.ps1`, review it, then execute `./install.sh` or `.\install.ps1`.)*
-
-<br>
-
 <details>
-<summary>Other install methods (Git clone, ZIP, Portable, AUR, Homebrew, Scoop, Winget)</summary>
+<summary>Other install methods (Direct ZIP, Portable, AUR, Homebrew, Scoop, Winget)</summary>
 
-### Git clone & local install
-
-```bash
-git clone https://github.com/Arnav8452/atom.git atom && cd atom
-./install.sh          # Linux / macOS
-```
-
-```powershell
-git clone https://github.com/Arnav8452/atom.git atom; cd atom
-.\install.ps1         # Windows PowerShell
-```
-
-### Option 3: Direct ZIP download (no Git required)
+### Direct ZIP download (no Git required)
 
 1. Download the repository archive:
-   `https://github.com/Arnav8452/atom/archive/refs/heads/main.zip`
+   `https://github.com/AryaWgna/atom-vscode/archive/refs/heads/main.zip`
 2. Extract it to a permanent folder (e.g. `~/.local/share/antigravity-atom` or `%LOCALAPPDATA%\antigravity-atom`).
-3. Run `./install.sh` (Linux/macOS) or `.\install.ps1` (Windows) inside the extracted folder.
+3. Run `./install.sh` (Linux/macOS) or `.\install.ps1` / `.\install.ps1 -NoDesktopShortcut` (Windows) inside the extracted folder.
 
-### Option 4: Zero-install portable run
+### Zero-install portable run
 
 From any clone or extracted archive, run the launcher directly - `atom_launch.py` automatically links/copies the hooks plugin into `~/.gemini/config/plugins/atom` on first start:
 
@@ -150,7 +185,7 @@ From any clone or extracted archive, run the launcher directly - `atom_launch.py
 python3 atom_launch.py
 ```
 
-### Option 5: Native OS Package Manifests (`packaging/`)
+### Native OS Package Manifests (`packaging/`)
 
 Ready-to-use manifests live under [`packaging/`](packaging):
 
@@ -174,9 +209,10 @@ Ready-to-use manifests live under [`packaging/`](packaging):
 ### Updating & Uninstalling
 
 - **Update:** re-run the one-line installer, or run `git pull` inside your clone.
+- **Sync with upstream skins/updates:** `git pull upstream main` (when `upstream` points to `https://github.com/Arnav8452/atom.git`).
 - **Uninstall (Linux/macOS):** `./install.sh --uninstall`
-- **Uninstall (Windows):** `.\install.ps1 -Uninstall`
-- Quit Antigravity completely and reopen it through the installed launcher/shortcut to meet Atom. (If Antigravity is still open in the background, the new shortcut won't attach Atom - make sure to quit it completely first.)
+- **Uninstall (Windows):** `.\install.ps1 -Uninstall` (removes the global plugin and both `Antigravity (Atom)` / `Visual Studio Code (Atom)` shortcuts).
+- Quit Antigravity / VS Code completely and reopen it through the installed launcher/shortcut to meet Atom. (If VS Code or Antigravity is still open in the background, the new shortcut won't attach Atom - make sure to quit it completely first.)
 
 ## Atom for Antigravity CLI
 
@@ -342,15 +378,15 @@ stores or prints your email, paths or prompts. Full guide, troubleshooting and d
 flowchart LR
     Agent["Antigravity Agent"] -- "hooks.json" --> Hook["atom_hook.py"]
     Hook -- "writes" --> State["~/.antigravity-atom/*.json"]
-    Launcher["atom_launch.py"] -- "starts" --> App["Antigravity App"]
-    Launcher -- "DevTools CDP" --> Inject["atom_inject.js (Main Window)"]
+    Launcher["atom_launch.py"] -- "starts" --> App["Antigravity App / VS Code"]
+    Launcher -- "DevTools CDP (page/iframe/webview)" --> Inject["atom_inject.js (Main Window / VS Code Iframe)"]
     State -- "state + mood + limits" --> Inject
     State -- "state + mood + limits" --> Status["atom_status.py (agy status line)"]
 ```
 
 - **Hooks (`plugin.json` + `hooks.json`):** Runs `python3 -S -I ./atom_hook.py <Event>` on 6 lifecycle events (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation`, `Stop`), writes per-conversation state/mood/limit JSON, and wakes the launcher via `notify.sock` (POSIX) or loopback UDP `notify.port` (Windows).
 - **In the CLI (`atom_status.py`):** `agy` runs it as its custom status line with the session state on stdin; it combines that with the same hook files and prints the bar or the big Atom. See [CLI.md](CLI.md#how-it-works).
-- **In-app rendering (`atom_launch.py` + `atom_inject.js`):** Launches Antigravity with `--remote-debugging-pipe` on every OS (Windows gets the pipe handles through `STARTUPINFO.lpReserved2`; `ATOM_WIN_DEVTOOLS=port` falls back to a loopback `--remote-debugging-port`), injects the `<36 KB` bootstrap, and streams WebP sprites lazily into localhost pages mounting `[data-testid="agent-input-box"]` (lazily loading `atom_lab.js` and `atom_swarm.js` on demand).
+- **In-app rendering (`atom_launch.py` + `atom_inject.js`):** Launches Antigravity (or VS Code `Code.exe` on Windows / via `ANTIGRAVITY_BIN`) with `--remote-debugging-pipe` on every OS (Windows gets the pipe handles through `STARTUPINFO.lpReserved2`; `ATOM_WIN_DEVTOOLS=port` falls back to a loopback `--remote-debugging-port`), discovers localhost `page`, `iframe`, and `webview` targets (`127.0.0.1` / `localhost`), injects the `<36 KB` bootstrap, and streams WebP sprites lazily into pages mounting `[data-testid="agent-input-box"]` (lazily loading `atom_lab.js` and `atom_swarm.js` on demand).
 
 ## Project Layout
 
@@ -431,6 +467,10 @@ y≈222, so every state lines up. If a haze shows around the sprite, raise
 - See [SECURITY.md](SECURITY.md) for reporting vulnerabilities privately via GitHub Security Advisories.
 
 ## Community & Credits
+
+**Original project:** Created by **[Arnav8452](https://github.com/Arnav8452)** at **[Arnav8452/atom](https://github.com/Arnav8452/atom)** ([arnav8452.github.io/atom](https://arnav8452.github.io/atom/)).
+
+**VS Code Extension fork (`atom-vscode`):** Maintained by **[AryaWgna](https://github.com/AryaWgna)** to add out-of-the-box support for the Antigravity VS Code Extension (`google.google-antigravity`), automatic Windows `Code.exe` detection, and Start-Menu-only shortcut installation.
 
 Atom is driven by the community at
 [r/google_antigravity](https://www.reddit.com/r/google_antigravity/): skin

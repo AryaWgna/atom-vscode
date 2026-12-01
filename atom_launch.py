@@ -102,6 +102,7 @@ PRUNE_AFTER_SEC = 24 * 3600
 MTIME_GUARD_SEC = 0.05
 FIRST_RUN_SKIN = "v2"  # skin shown until the user picks one (must match FIRST_SKIN in atom_inject.js)
 HUB_URL = re.compile(r"^https?://(127\.0\.0\.1|localhost):\d+/")
+ATTACHABLE_TARGET_TYPES = ("page", "iframe", "webview")
 SWARM_DAEMON_RE = re.compile(r"^(?:monitor|narrator)(?:-\d+)?$", re.IGNORECASE)
 MENTION_RE = re.compile(r"@([a-z0-9][a-z0-9_-]{0,23})")
 _EDIT_TOOL_RE = re.compile(r"write_file|edit_file|replace_file_content|multi_replace|patch|delete", re.IGNORECASE)
@@ -129,6 +130,8 @@ def app_binary() -> str:
             os.path.join(local, "Programs", "Antigravity", "Antigravity.exe"),
             os.path.join(local, "Antigravity", "Antigravity.exe"),
             os.path.join(pf, "Antigravity", "Antigravity.exe"),
+            os.path.join(local, "Programs", "Microsoft VS Code", "Code.exe"),
+            os.path.join(pf, "Microsoft VS Code", "Code.exe"),
         )
         for c in candidates:
             if os.path.isfile(c):
@@ -1711,7 +1714,13 @@ class Atom:
         return self.state_cache[key]
 
     def start(self) -> None:
-        self.cdp.send("Target.setDiscoverTargets", {"discover": True})
+        self.cdp.send(
+            "Target.setDiscoverTargets",
+            {
+                "discover": True,
+                "filter": [{"type": t} for t in ATTACHABLE_TARGET_TYPES],
+            },
+        )
 
     @staticmethod
     def _swarm_key(swarm: dict) -> tuple[int, tuple[tuple[str, str, str | None, str | None, bool], ...], tuple[str, ...]]:
@@ -1996,7 +2005,7 @@ class Atom:
     def maybe_attach(self, info: dict) -> None:
         tid = info.get("targetId")
         if (
-            info.get("type") != "page"
+            info.get("type") not in ATTACHABLE_TARGET_TYPES
             or not HUB_URL.match(info.get("url", ""))
             or tid in self.sessions
             or tid in self.attaching
@@ -2261,6 +2270,7 @@ def _discover_ws_url(port: int, app: subprocess.Popen, timeout: float = 15.0) ->
 
 
 def _launch_posix(binary: str, args: list[str]) -> tuple[subprocess.Popen, Cdp]:
+    os.environ.pop("ELECTRON_RUN_AS_NODE", None)
     to_app_r, to_app_w = os.pipe()
     from_app_r, from_app_w = os.pipe()
 
@@ -2291,6 +2301,7 @@ def _launch_posix(binary: str, args: list[str]) -> tuple[subprocess.Popen, Cdp]:
 
 
 def _launch_windows(binary: str, args: list[str]) -> tuple[subprocess.Popen | WinProcess, SocketCdp | WsCdp | None]:
+    os.environ.pop("ELECTRON_RUN_AS_NODE", None)
     if os.environ.get("ATOM_WIN_DEVTOOLS", "").strip().lower() != "port":
         app, read_fd, write_fd = spawn_with_pipe_fds([binary, "--remote-debugging-pipe", *args])
         return app, bridge_pipe(read_fd, write_fd)
@@ -2327,11 +2338,16 @@ def sync_hook_copy(src: Path, target: Path) -> bool:
             "python3 -S -I ./atom_hook.py", f"{hook_py} -S -I ./atom_hook.py"
         ).encode("utf-8"),
     }
+    logo_src = src / "assets" / "logo.png"
+    if logo_src.is_file():
+        files["assets/logo.png"] = logo_src.read_bytes()
     stale = [n for n, data in files.items() if not (target / n).is_file() or (target / n).read_bytes() != data]
     if stale:
         target.mkdir(parents=True, exist_ok=True)
         for name in stale:
-            (target / name).write_bytes(files[name])
+            dest = target / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(files[name])
     return bool(stale)
 
 

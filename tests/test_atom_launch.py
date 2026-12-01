@@ -1262,6 +1262,87 @@ class PreviewToolsTests(unittest.TestCase):
             subprocess.run(["node", "--check", "-"], input=js, text=True, encoding="utf-8", check=True)
 
 
+class VsCodeSupportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self._tmp.name)
+        (self.home / "convs").mkdir()
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_start_discovers_page_iframe_and_webview_targets(self) -> None:
+        cdp = FakeCdp()
+        atom = atom_launch.Atom(cdp, state=atom_launch.StateReader(self.home))
+        atom.start()
+        self.assertEqual(len(cdp.sent), 1)
+        method, params, session, _ = cdp.sent[0]
+        self.assertEqual(method, "Target.setDiscoverTargets")
+        self.assertIsNone(session)
+        self.assertTrue(params.get("discover"))
+        types = [entry.get("type") for entry in params.get("filter", [])]
+        self.assertEqual(types, ["page", "iframe", "webview"])
+
+    def test_maybe_attach_accepts_vscode_iframe_and_webview_targets(self) -> None:
+        cdp = FakeCdp()
+        atom = atom_launch.Atom(cdp, state=atom_launch.StateReader(self.home))
+
+        # Non-attachable target types and non-localhost URLs must be ignored
+        for info in (
+            {"targetId": "sw1", "type": "service_worker", "url": "http://127.0.0.1:43210/sw.js"},
+            {"targetId": "wk1", "type": "worker", "url": "http://127.0.0.1:43210/worker.js"},
+            {"targetId": "wv0", "type": "iframe", "url": "vscode-webview://1234abcd/index.html"},
+            {"targetId": "ext", "type": "iframe", "url": "https://example.com/"},
+        ):
+            atom.handle({"method": "Target.targetCreated", "params": {"targetInfo": info}})
+        self.assertEqual(cdp.sent, [])
+
+        # Localhost Antigravity iframe and webview targets must attach
+        for tid, ttype in (("if1", "iframe"), ("wv1", "webview")):
+            atom.handle({
+                "method": "Target.targetCreated",
+                "params": {
+                    "targetInfo": {
+                        "targetId": tid,
+                        "type": ttype,
+                        "url": "http://127.0.0.1:43210/?extensionView=true&extensionVariant=vs-code",
+                    }
+                },
+            })
+        self.assertEqual(
+            [(m, p) for m, p, _, _ in cdp.sent],
+            [
+                ("Target.attachToTarget", {"targetId": "if1", "flatten": True}),
+                ("Target.attachToTarget", {"targetId": "wv1", "flatten": True}),
+            ],
+        )
+
+    def test_win32_app_binary_falls_back_to_vscode_and_prefers_antigravity(self) -> None:
+        local = self.home / "Local"
+        pf = self.home / "ProgramFiles"
+        vscode_exe = local / "Programs" / "Microsoft VS Code" / "Code.exe"
+        ag_exe = local / "Programs" / "Antigravity" / "Antigravity.exe"
+        vscode_exe.parent.mkdir(parents=True)
+        vscode_exe.write_bytes(b"MZ")
+
+        env = {"LOCALAPPDATA": str(local), "ProgramFiles": str(pf)}
+        with mock.patch.object(sys, "platform", "win32"), \
+             mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(atom_launch.shutil, "which", return_value=None):
+            os.environ.pop("ANTIGRAVITY_BIN", None)
+            # Falls back to Code.exe when Antigravity.exe is absent
+            self.assertEqual(atom_launch.app_binary(), str(vscode_exe))
+
+            # Prefers Antigravity.exe when both exist
+            ag_exe.parent.mkdir(parents=True)
+            ag_exe.write_bytes(b"MZ")
+            self.assertEqual(atom_launch.app_binary(), str(ag_exe))
+
+            # Explicit ANTIGRAVITY_BIN override still wins
+            with mock.patch.dict(os.environ, {"ANTIGRAVITY_BIN": r"C:\Custom\Code.exe"}):
+                self.assertEqual(atom_launch.app_binary(), r"C:\Custom\Code.exe")
+
+
 if __name__ == "__main__":
     unittest.main()
 

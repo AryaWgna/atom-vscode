@@ -88,6 +88,11 @@ were ideated by members there; see [Community & Credits](#community--credits).
 
 ## Install & Usage (VS Code Extension)
 
+<p align="center">
+  <img src="docs/vscode-chat.png" alt="Atom V2 sitting on the Antigravity chatbot prompt bar inside Visual Studio Code" width="760"><br>
+  <sub>Atom V2 sitting right on top of the Antigravity chatbot prompt bar inside Visual Studio Code.</sub>
+</p>
+
 **Runtime requirements:** Python 3 only (zero pip dependencies; `git` optional if downloading a release zip) + VS Code with the **Google Antigravity** extension (`google.google-antigravity`).
 
 ### How usage in VS Code works

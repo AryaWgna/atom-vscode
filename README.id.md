@@ -78,6 +78,11 @@
 
 ## Instalasi & Cara Pakai (VS Code Extension)
 
+<p align="center">
+  <img src="docs/vscode-chat.png" alt="Atom V2 nangkring di atas kotak prompt chatbot Antigravity di dalam Visual Studio Code" width="760"><br>
+  <sub>Tampilan Atom V2 nangkring tepat di atas kotak ketik chatbot Antigravity di dalam Visual Studio Code.</sub>
+</p>
+
 **Kebutuhan runtime:** Python 3 saja (tanpa `pip install`; `git` opsional jika mengunduh lewat ZIP) + VS Code dengan ekstensi **Google Antigravity** (`google.google-antigravity`).
 
 ### Cara kerja di VS Code (Wajib dibaca)

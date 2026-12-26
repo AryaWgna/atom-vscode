@@ -7,6 +7,8 @@
   const DEFAULT_SKIN = "__ATOM_DEFAULT_SKIN__";
   const DEFAULT_SCALE = __ATOM_DEFAULT_SCALE__;
   const DEFAULT_SUB_SCALE = __ATOM_DEFAULT_SUB_SCALE__;
+  const DEFAULT_AUTO_SKIN = __ATOM_DEFAULT_AUTO_SKIN__;
+  const DEFAULT_AUTO_SKIN_SEC = __ATOM_DEFAULT_AUTO_SKIN_SEC__;
   const SIZE = { min: 72, max: 132, ofBar: 0.09 };
   const INSET = 20;
   const SINK = 0.015;
@@ -60,6 +62,30 @@
     if (a != null) writeStorage("atom.scale", `${scale = cSc(a)}`);
     if (b != null) writeStorage("atom.subScale", `${subScale = cSc(b)}`);
     place(); scheduleTick();
+  };
+  const cSec = (v) => (v = M.round(Number(v)), isFinite(v) ? M.min(3600, M.max(5, v)) : 60);
+  const savedAuto = readStorage("atom.autoSkin");
+  let autoSkin = savedAuto != null ? savedAuto === "1" : Boolean(DEFAULT_AUTO_SKIN);
+  let autoSkinSec = cSec(readStorage("atom.autoSkinSec") ?? DEFAULT_AUTO_SKIN_SEC ?? 60);
+  let autoSkinTimer = 0;
+  const stopAutoSkin = () => { if (autoSkinTimer) { clearTimeout(autoSkinTimer); autoSkinTimer = 0; } };
+  function scheduleAutoSkin() {
+    stopAutoSkin();
+    if (destroyed || !activated || !autoSkin || skinNames.length < 2 || document.hidden) return;
+    autoSkinTimer = setTimeout(() => {
+      autoSkinTimer = 0;
+      if (destroyed || !activated || !autoSkin || skinNames.length < 2) return;
+      if (!document.hidden && !labReq && !labApi?.isOpen() && !swarmApi?.info()?.active) {
+        const pool = skinNames.filter((n) => n !== skin);
+        if (pool.length) setSkin(pool[M.floor(M.random() * pool.length)]);
+      }
+      scheduleAutoSkin();
+    }, autoSkinSec * 1000);
+  }
+  const setAutoSkin = (on, sec) => {
+    if (on != null) { autoSkin = Boolean(on); writeStorage("atom.autoSkin", autoSkin ? "1" : "0"); }
+    if (sec != null) { autoSkinSec = cSec(sec); writeStorage("atom.autoSkinSec", `${autoSkinSec}`); }
+    scheduleAutoSkin();
   };
 
   const sheets = {};
@@ -1011,9 +1037,11 @@
   function onVisibilityChange() {
     if (document.hidden) {
       cancelTick();
+      stopAutoSkin();
     } else {
       place();
       scheduleTick();
+      scheduleAutoSkin();
     }
   }
 
@@ -1026,7 +1054,7 @@
       const previews = (labReq === "lab" || labApi?.isOpen()) ? skinNames.filter((n) => !sheets[n]?.idle) : null;
       return previews && (!labApi || previews.length) ? { lab: !labApi, previews } : null;
     },
-    setSkin, openLab, closeLab, openMenu, setSizes,
+    setSkin, openLab, closeLab, openMenu, setSizes, setAutoSkin,
     __markSynced(n) { if (n === skin) syncedSkin = n; },
     __mountLab(factory) {
       if (destroyed || typeof factory !== "function") return;
@@ -1034,7 +1062,8 @@
       labApi = factory({
         host, skinNames, getSkin: () => skin, selectSkin: setSkin,
         getAlign: () => align, toggleAlign, canDance: () => !(moodBlocksDance() || limitSleep),
-        getSizes: () => [scale, subScale], setSizes, smoothFor,
+        getSizes: () => [scale, subScale], setSizes,
+        getAutoSkin: () => [autoSkin, autoSkinSec], setAutoSkin, smoothFor,
         dance: triggerDance, getSheet: (n, st) => (sheets[n] && (sheets[n][st] || sheets[n].idle)) || null,
         onClose: () => { if (labReq === "lab") labReq = null; },
       });
@@ -1154,6 +1183,7 @@
       if (swarmApi) { swarmApi.destroy(); swarmApi = null; }
       swarmArg = null;
       cancelTick();
+      stopAutoSkin();
       [placeTimer, waitTimer, listenTimer, dwellTimer, limitScanTimer].forEach((t) => t && clearTimeout(t));
       placeTimer = waitTimer = listenTimer = dwellTimer = limitScanTimer = 0;
       [waitObserver, domObserver, footerObserver, barResizeObserver].forEach((o) => o?.disconnect());
@@ -1178,7 +1208,7 @@
         labOpen: Boolean(labReq === "lab" || labApi?.isOpen()),
         menuOpen: Boolean(labReq === "menu" || labApi?.isMenuOpen()),
         swarm: swarmApi ? swarmApi.info() : null,
-        uiModel, pending, reaction, widthCss, scale, subScale, frame,
+        uiModel, pending, reaction, widthCss, scale, subScale, autoSkin, autoSkinSec, frame,
         frames: sheet && sheet.durations.length, activated,
       };
     },
@@ -1213,6 +1243,7 @@
     if (D.body && D.body !== D.documentElement) try { domObserver.observe(D.body, { childList: true }); } catch {}
     EV.forEach(([t, e, fn, cap, pas]) => t.addEventListener(e, fn, cap || pas ? { ...(cap ? { capture: true } : {}), ...(pas ? { passive: true } : {}) } : undefined));
     scanQuotaDom(false);
+    scheduleAutoSkin();
   }
 
   if (hasPromptBox()) {

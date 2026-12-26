@@ -43,6 +43,14 @@
       .mLbl { display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1; }
       .mVal { color: #7dd3fc; font-variant-numeric: tabular-nums; }
       .mRange { width: 100%; height: 14px; margin: 2px 0 0; accent-color: #38bdf8; cursor: pointer; }
+      .menu .mToggle { padding: 2px 7px; font-size: 10px; font-weight: 600; border-radius: 999px;
+                       background: rgba(148, 163, 184, 0.16); color: #94a3b8;
+                       text-transform: uppercase; letter-spacing: 0.03em; }
+      .menu .mToggle.on { background: rgba(56, 189, 248, 0.24); color: #7dd3fc; }
+      .mPresets { display: flex; gap: 4px; flex-wrap: wrap; }
+      .menu .mPreset { padding: 2px 6px; font-size: 10px; border-radius: 5px;
+                       background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
+      .menu .mPreset.active { background: rgba(56, 189, 248, 0.24); color: #7dd3fc; font-weight: 600; }
       .backdrop { position: fixed; inset: 0; background: rgba(6, 9, 15, 0.72);
                   backdrop-filter: blur(8px); display: none; align-items: center;
                   justify-content: center; padding: 20px; pointer-events: auto; }
@@ -234,6 +242,92 @@
       e.stopPropagation();
       bridge.setSizes?.(1, 1);
       syncSizes();
+    });
+
+    const autoBox = document.createElement("div");
+    autoBox.className = "mSize";
+    const autoHdr = document.createElement("div");
+    autoHdr.className = "mSizeHdr";
+    const autoTitle = document.createElement("span");
+    autoTitle.textContent = "Auto Skin";
+    const autoToggle = document.createElement("button");
+    autoToggle.type = "button";
+    autoToggle.className = "mToggle";
+    autoToggle.setAttribute("aria-label", "Toggle random skin rotation");
+    autoHdr.appendChild(autoTitle);
+    autoHdr.appendChild(autoToggle);
+    autoBox.appendChild(autoHdr);
+
+    const autoRow = document.createElement("div");
+    autoRow.className = "mRow";
+    const autoLbl = document.createElement("div");
+    autoLbl.className = "mLbl";
+    const autoLblName = document.createElement("span");
+    autoLblName.textContent = "Interval";
+    const autoVal = document.createElement("span");
+    autoVal.className = "mVal";
+    autoLbl.appendChild(autoLblName);
+    autoLbl.appendChild(autoVal);
+    const autoRange = document.createElement("input");
+    autoRange.type = "range";
+    autoRange.className = "mRange";
+    autoRange.min = "5";
+    autoRange.max = "300";
+    autoRange.step = "5";
+    autoRange.setAttribute("aria-label", "Auto skin interval seconds");
+    autoRow.appendChild(autoLbl);
+    autoRow.appendChild(autoRange);
+    autoBox.appendChild(autoRow);
+
+    const autoPresets = document.createElement("div");
+    autoPresets.className = "mPresets";
+    const presetBtns = [
+      [10, "10s"],
+      [30, "30s"],
+      [60, "60s"],
+      [120, "2m"],
+      [300, "5m"],
+    ].map(([sec, label]) => {
+      const pb = document.createElement("button");
+      pb.type = "button";
+      pb.className = "mPreset";
+      pb.textContent = label;
+      pb.addEventListener("click", (e) => {
+        e.stopPropagation();
+        bridge.setAutoSkin?.(null, sec);
+        syncAutoSkin();
+      });
+      autoPresets.appendChild(pb);
+      return { sec, pb };
+    });
+    autoBox.appendChild(autoPresets);
+    if ((bridge.skinNames || []).length > 1) {
+      menuEl.appendChild(autoBox);
+    }
+
+    const fmtSec = (s) => (s >= 60 && s % 60 === 0 ? `${s / 60}m` : `${s}s`);
+    function syncAutoSkin() {
+      const [on, sec] = bridge.getAutoSkin?.() || [false, 60];
+      autoToggle.textContent = on ? "ON" : "OFF";
+      if (on) autoToggle.classList.add("on");
+      else autoToggle.classList.remove("on");
+      autoRange.value = String(Math.min(300, Math.max(5, sec)));
+      autoVal.textContent = fmtSec(sec);
+      for (const { sec: ps, pb } of presetBtns) {
+        if (sec === ps) pb.classList.add("active");
+        else pb.classList.remove("active");
+      }
+    }
+    autoToggle.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const [on] = bridge.getAutoSkin?.() || [false, 60];
+      bridge.setAutoSkin?.(!on, null);
+      syncAutoSkin();
+    });
+    autoRange.addEventListener("input", (e) => {
+      e?.stopPropagation?.();
+      bridge.setAutoSkin?.(null, Number(autoRange.value));
+      syncAutoSkin();
     });
 
     if (list.length > 6 && searchInput) {
@@ -452,6 +546,7 @@
       mDance.b.disabled = !bridge.canDance();
       mAlign.left.textContent = bridge.getAlign() === "left" ? "Move to Right" : "Move to Left";
       syncSizes();
+      syncAutoSkin();
       const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
       const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
       let px = x, py = y;

@@ -1540,6 +1540,42 @@ class VsCodeSupportTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"ANTIGRAVITY_BIN": r"C:\Custom\Code.exe"}):
                 self.assertEqual(atom_launch.app_binary(), r"C:\Custom\Code.exe")
 
+    def test_auto_skin_prefs_persist_across_restarts(self) -> None:
+        assets = self.home / "assets"
+        for skin in ("atom", "chibi"):
+            sdir = assets / skin
+            sdir.mkdir(parents=True)
+            for st in ("idle", "listening"):
+                (sdir / f"{st}.json").write_text(json.dumps({"w": 150, "h": 120, "cols": 1, "durations": [80], "loop": [0, 0]}))
+                (sdir / f"{st}.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
+        cdp = FakeCdp()
+        atom = atom_launch.Atom(cdp, state=atom_launch.StateReader(self.home), assets_dir=assets)
+        atom.handle({"method": "Target.targetCreated",
+                     "params": {"targetInfo": {"targetId": "t1", "type": "iframe", "url": "http://127.0.0.1:43210/"}}})
+        attach_id = cdp.sent[-1][3]
+        cdp.sent.clear()
+        atom.handle({"id": attach_id, "result": {"sessionId": "s1"}})
+        first_probe = next(i for m, p, _, i in cdp.sent if p.get("expression", "").startswith("window.__atom?{n:"))
+        atom.handle({"id": first_probe, "result": {"result": {"value": {"n": "atom", "sz": [1.0, 1.0], "as": [0, 60], "f": 1}}}})
+
+        # User enables Auto Skin at 30s -> persisted to prefs.json
+        atom.last_resync["s1"] = time.monotonic() - (atom_launch.RESYNC_SEC + 1.0)
+        cdp.sent.clear()
+        atom.probe_session("s1")
+        pid = next(i for m, p, _, i in cdp.sent if p.get("expression", "").startswith("window.__atom?{n:"))
+        atom.handle({"id": pid, "result": {"result": {"value": {"n": None, "sz": [1.0, 1.0], "as": [1, 30], "f": 0}}}})
+
+        prefs = atom_launch.load_prefs(self.home)
+        self.assertEqual(prefs.get("autoSkin"), True)
+        self.assertEqual(prefs.get("autoSkinSec"), 30)
+
+        # Restarting Atom reloads saved_auto_skin & saved_auto_skin_sec into bootstrap
+        atom2 = atom_launch.Atom(FakeCdp(), state=atom_launch.StateReader(self.home), assets_dir=assets)
+        self.assertEqual(atom2.saved_auto_skin, True)
+        self.assertEqual(atom2.saved_auto_skin_sec, 30)
+        self.assertIn("const DEFAULT_AUTO_SKIN=true;", atom2.script)
+        self.assertIn("const DEFAULT_AUTO_SKIN_SEC=30;", atom2.script)
+
 
 if __name__ == "__main__":
     unittest.main()

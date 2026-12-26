@@ -17,6 +17,8 @@ function makeHarness({
   defaultSkin = "",
   defaultScale = null,
   defaultSubScale = null,
+  defaultAutoSkin = false,
+  defaultAutoSkinSec = null,
   initialStorage = null,
   imageSize = { w: 200, h: 160 },
   onSeedPixels = null,
@@ -317,7 +319,9 @@ function makeHarness({
     .replace("const SKIN_NAMES = __ATOM_SKIN_NAMES__;", `const SKIN_NAMES = ${JSON.stringify(skinNames)};`)
     .replace('"__ATOM_DEFAULT_SKIN__"', JSON.stringify(defaultSkin))
     .replace("__ATOM_DEFAULT_SCALE__", JSON.stringify(defaultScale))
-    .replace("__ATOM_DEFAULT_SUB_SCALE__", JSON.stringify(defaultSubScale));
+    .replace("__ATOM_DEFAULT_SUB_SCALE__", JSON.stringify(defaultSubScale))
+    .replace("__ATOM_DEFAULT_AUTO_SKIN__", JSON.stringify(defaultAutoSkin))
+    .replace("__ATOM_DEFAULT_AUTO_SKIN_SEC__", JSON.stringify(defaultAutoSkinSec));
   vm.runInNewContext(source, windowObj);
 
   async function flushMicrotasks() {
@@ -1379,7 +1383,7 @@ test("right-click opens lazy context menu, toggles side, and opens Atom Lab to s
   assert.equal(labHost.style.display, "block");
   const menuEl = labHost.shadow.querySelector(".menu");
   assert.equal(menuEl.style.display, "flex");
-  assert.equal(menuEl.children.length, 4);
+  assert.equal(menuEl.children.length, 5);
 
   // Clicking "Move to Left" updates alignment and closes the menu
   const alignBtn = menuEl.children[2];
@@ -2647,4 +2651,81 @@ test("injected DEFAULT_SCALE and DEFAULT_SUB_SCALE restore sizes on fresh origin
   assert.equal(h3.window.__atom.state.scale, 1.25);
   assert.equal(h3.window.__atom.state.subScale, 1.6);
   h3.window.__atom.destroy();
+});
+
+test("auto random skin rotates across all skins on interval, respects right-click menu controls, and pauses in Atom Lab", async () => {
+  const skins = ["atom", "chibi", "v2", "neon-cat"];
+  const h = makeHarness({ skinNames: skins, defaultSkin: "v2" });
+  const api = h.window.__atom;
+  assert.equal(api.state.autoSkin, false);
+  assert.equal(api.state.autoSkinSec, 60);
+
+  // Open right-click menu and mount Atom Lab
+  api.openMenu(200, 300);
+  h.mountLab();
+  const labHost = h.docEl.children.find((c) => c.id === "atom-lab");
+  assert.ok(labHost, "atom-lab host mounted");
+  const allBtns = [];
+  const allInputs = [];
+  const walk = (node) => {
+    if (!node) return;
+    if (node.tagName === "BUTTON") allBtns.push(node);
+    if (node.tagName === "INPUT") allInputs.push(node);
+    for (const ch of node.children || []) walk(ch);
+  };
+  walk(labHost.shadow.querySelector(".menu"));
+
+  const toggleBtn = allBtns.find((b) => b.className === "mToggle");
+  const preset10 = allBtns.find((b) => b.className === "mPreset" && b.textContent === "10s");
+  const autoRange = allInputs.find((i) => i.getAttribute("aria-label") === "Auto skin interval seconds");
+  assert.ok(toggleBtn && preset10 && autoRange, "Auto Skin controls present in right-click menu");
+
+  const fire = (el, ev) => { for (const fn of el.listeners.get(ev) || []) fn({ stopPropagation() {} }); };
+
+  // Toggle ON -> defaults to 60s, persisted in localStorage
+  fire(toggleBtn, "click");
+  assert.equal(api.state.autoSkin, true);
+  assert.equal(api.state.autoSkinSec, 60);
+  assert.equal(h.storage.get("atom.autoSkin"), "1");
+
+  // Click 10s preset -> updates interval and persists
+  fire(preset10, "click");
+  assert.equal(api.state.autoSkinSec, 10);
+  assert.equal(h.storage.get("atom.autoSkinSec"), "10");
+
+  // Advancing 10s switches to a different skin (never repeats current skin)
+  const before = api.state.skin;
+  await h.advance(10000);
+  const after1 = api.state.skin;
+  assert.notEqual(after1, before);
+  assert.ok(skins.includes(after1));
+
+  // Slider adjusts interval to 25s
+  autoRange.value = "25";
+  fire(autoRange, "input");
+  assert.equal(api.state.autoSkinSec, 25);
+  await h.advance(10000);
+  assert.equal(api.state.skin, after1, "should not rotate before 25s");
+  await h.advance(15000);
+  const after2 = api.state.skin;
+  assert.notEqual(after2, after1);
+
+  // Opening Atom Lab pauses rotation until closed
+  api.openLab();
+  await h.advance(25000);
+  assert.equal(api.state.skin, after2, "should not rotate while Atom Lab is open");
+  api.closeLab();
+
+  // Toggling OFF stops rotation
+  api.setAutoSkin(false, null);
+  assert.equal(api.state.autoSkin, false);
+  await h.advance(60000);
+  assert.equal(api.state.skin, after2);
+  api.destroy();
+
+  // Fresh origin restores injected DEFAULT_AUTO_SKIN and DEFAULT_AUTO_SKIN_SEC
+  const h2 = makeHarness({ skinNames: skins, defaultAutoSkin: true, defaultAutoSkinSec: 45 });
+  assert.equal(h2.window.__atom.state.autoSkin, true);
+  assert.equal(h2.window.__atom.state.autoSkinSec, 45);
+  h2.window.__atom.destroy();
 });

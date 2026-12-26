@@ -61,7 +61,7 @@
 | Aksi | Fungsi |
 | ---- | ------ |
 | **Klik kiri** | Membuat Atom **joget (`dance`)** (saat sedang tenang dan tidak tidur) |
-| **Klik kanan** | Membuka menu untuk **Atom Lab** (ganti skin) serta slider ukuran **Main & Subagent** hingga `300%` |
+| **Klik kanan** | Membuka **Atom Lab** (ganti skin), slider ukuran **Main & Subagent** hingga `300%`, serta **Auto Skin** acak otomatis (default `60s`, bisa diatur `5s–5m`) |
 | **`Alt + Klik`** | Memindahkan Atom antara sisi **kiri** dan **kanan** kotak prompt |
 | **`Shift + Klik`** | Mengganti skin secara cepat (jika ada lebih dari satu skin di `assets/`) |
 

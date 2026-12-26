@@ -1114,6 +1114,13 @@ def _clamp_scale(val) -> float | None:
     return round(min(3.0, max(0.5, float(val))), 2)
 
 
+def _clamp_auto_skin_sec(val) -> int | None:
+    """Clamp a persisted or probed auto-skin interval in seconds to [5, 3600], or None."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        return None
+    return int(round(min(3600.0, max(5.0, float(val)))))
+
+
 def load_prefs(home: Path) -> dict:
     """Read lightweight persisted UI preferences (selected skin and sizes) from prefs.json."""
     return read_json(home / "prefs.json")
@@ -1142,6 +1149,8 @@ def build_bootstrap_script(
     default_skin: str | None = None,
     default_scale: float | None = None,
     default_sub_scale: float | None = None,
+    default_auto_skin: bool | None = None,
+    default_auto_skin_sec: int | None = None,
 ) -> str:
     """atom_inject.js with skin names and saved prefs inlined; WebP sprites load on demand."""
     names = load_skin_names() if skin_names is None else skin_names
@@ -1151,6 +1160,8 @@ def build_bootstrap_script(
         .replace('"__ATOM_DEFAULT_SKIN__"', json.dumps(default_skin or ""), 1)
         .replace("__ATOM_DEFAULT_SCALE__", json.dumps(_clamp_scale(default_scale)), 1)
         .replace("__ATOM_DEFAULT_SUB_SCALE__", json.dumps(_clamp_scale(default_sub_scale)), 1)
+        .replace("__ATOM_DEFAULT_AUTO_SKIN__", json.dumps(bool(default_auto_skin)), 1)
+        .replace("__ATOM_DEFAULT_AUTO_SKIN_SEC__", json.dumps(_clamp_auto_skin_sec(default_auto_skin_sec)), 1)
     )
 
 
@@ -1699,6 +1710,8 @@ class Atom:
         self.saved_skin: str | None = raw_saved if isinstance(raw_saved, str) and raw_saved in self.skin_names else None
         self.saved_scale: float | None = _clamp_scale(prefs.get("scale"))
         self.saved_sub_scale: float | None = _clamp_scale(prefs.get("subScale"))
+        self.saved_auto_skin: bool | None = prefs.get("autoSkin") if isinstance(prefs.get("autoSkin"), bool) else None
+        self.saved_auto_skin_sec: int | None = _clamp_auto_skin_sec(prefs.get("autoSkinSec"))
         self.first_skin = FIRST_RUN_SKIN if FIRST_RUN_SKIN in self.skin_names else (self.skin_names[0] if self.skin_names else "atom")
         self.script = self._build_script()
         self.lab_script = build_lab_script(assets_dir)
@@ -1706,6 +1719,7 @@ class Atom:
         self.sessions: dict[str, str] = {}   # targetId -> sessionId
         self.session_skin: dict[str, str] = {}
         self.session_sizes: dict[str, tuple[float, float]] = {}
+        self.session_auto_skin: dict[str, tuple[bool, int]] = {}
         self.session_variant: dict[str, str | None] = {}
         self.session_ui_model: dict[str, str] = {}
         self.loaded_states: dict[str, set[str]] = {}
@@ -1773,6 +1787,8 @@ class Atom:
             default_skin=self.saved_skin,
             default_scale=self.saved_scale,
             default_sub_scale=self.saved_sub_scale,
+            default_auto_skin=self.saved_auto_skin,
+            default_auto_skin_sec=self.saved_auto_skin_sec,
         )
 
     def _persist_prefs(self) -> None:
@@ -1783,6 +1799,10 @@ class Atom:
             data["scale"] = self.saved_scale
         if self.saved_sub_scale is not None:
             data["subScale"] = self.saved_sub_scale
+        if self.saved_auto_skin is not None:
+            data["autoSkin"] = self.saved_auto_skin
+        if self.saved_auto_skin_sec is not None:
+            data["autoSkinSec"] = self.saved_auto_skin_sec
         save_prefs(self.state.home, data)
         self.script = self._build_script()
         self._refresh_new_document_scripts()
@@ -1797,6 +1817,7 @@ class Atom:
         self.session_ui_model.pop(sid, None)
         self.session_variant.pop(sid, None)
         self.session_sizes.pop(sid, None)
+        self.session_auto_skin.pop(sid, None)
         if full:
             self.loading_sessions.pop(sid, None)
             self.session_skin.pop(sid, None)
@@ -1936,10 +1957,12 @@ class Atom:
             ui_model = ""
             fresh = False
             raw_sizes = None
+            raw_auto = None
             if isinstance(raw_val, dict) and "n" in raw_val:
                 val = raw_val.get("n")
                 ui_model = str(raw_val.get("m") or "").strip()
                 raw_sizes = raw_val.get("sz")
+                raw_auto = raw_val.get("as")
                 fresh = bool(raw_val.get("f"))
             else:
                 val = raw_val
@@ -1975,6 +1998,28 @@ class Atom:
                         if sc != self.saved_scale or ssc != self.saved_sub_scale:
                             self.saved_scale = sc
                             self.saved_sub_scale = ssc
+                            self._persist_prefs()
+
+            if isinstance(raw_auto, (list, tuple)) and len(raw_auto) == 2:
+                a_on = bool(raw_auto[0])
+                a_sec = _clamp_auto_skin_sec(raw_auto[1])
+                if a_sec is not None:
+                    prev_a = self.session_auto_skin.get(session)
+                    self.session_auto_skin[session] = (a_on, a_sec)
+                    if prev_a is None:
+                        changed = False
+                        if self.saved_auto_skin is None and a_on:
+                            self.saved_auto_skin = True
+                            changed = True
+                        if self.saved_auto_skin_sec is None and a_sec != 60:
+                            self.saved_auto_skin_sec = a_sec
+                            changed = True
+                        if changed:
+                            self._persist_prefs()
+                    elif prev_a != (a_on, a_sec):
+                        if a_on != self.saved_auto_skin or a_sec != self.saved_auto_skin_sec:
+                            self.saved_auto_skin = a_on
+                            self.saved_auto_skin_sec = a_sec
                             self._persist_prefs()
 
             ui_changed = False
@@ -2063,9 +2108,9 @@ class Atom:
                 self.last_resync[session] = now_mono
 
         expr = (
-            "window.__atom?{n:__atom.needSkin(),m:(__atom.checkLimit&&__atom.checkLimit(),__atom.state.uiModel||''),sz:[__atom.state.scale,__atom.state.subScale],f:!__atom.__p&&(__atom.__p=1)}:false"
+            "window.__atom?{n:__atom.needSkin(),m:(__atom.checkLimit&&__atom.checkLimit(),__atom.state.uiModel||''),sz:[__atom.state.scale,__atom.state.subScale],as:[__atom.state.autoSkin?1:0,__atom.state.autoSkinSec],f:!__atom.__p&&(__atom.__p=1)}:false"
             if watch_model
-            else "window.__atom?{n:__atom.needSkin(),sz:[__atom.state.scale,__atom.state.subScale],f:!__atom.__p&&(__atom.__p=1)}:false"
+            else "window.__atom?{n:__atom.needSkin(),sz:[__atom.state.scale,__atom.state.subScale],as:[__atom.state.autoSkin?1:0,__atom.state.autoSkinSec],f:!__atom.__p&&(__atom.__p=1)}:false"
         )
         self.cdp.send(
             "Runtime.evaluate",

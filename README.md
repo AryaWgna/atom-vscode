@@ -78,7 +78,7 @@ were ideated by members there; see [Community & Credits](#community--credits).
 | Action | What it does |
 | ------ | ------------ |
 | **Click** | Makes Atom **dance** (when calm and awake) |
-| **Right-click** | Opens **Atom Lab** to explore and switch skins |
+| **Right-click** | Opens **Atom Lab** (skins), **Size** sliders, and **Auto Skin** randomizer (default `60s`, customizable `5s–5m`) |
 | **`Alt + Click`** | Moves Atom between the **left** and **right** side of the prompt bar |
 | **`Shift + Click`** | Switches skins (when multiple folders exist in `assets/`) |
 

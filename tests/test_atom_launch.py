@@ -1,3 +1,4 @@
+import http.server
 import json
 import os
 import socket
@@ -5,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -384,7 +386,7 @@ class AtomBridgeTests(unittest.TestCase):
         sr = atom_launch.StateReader(self.home)
         atom = atom_launch.Atom(cdp, state=sr)
 
-        self.assertLess(len(atom.script), 36_000)
+        self.assertLess(len(atom.script.encode("utf-8")), atom_launch.BOOTSTRAP_MAX_BYTES)
         self.assertNotIn("data:image/webp", atom.script)
         self.assertNotIn("UklGR", atom.script)
 
@@ -690,6 +692,58 @@ class AtomBridgeTests(unittest.TestCase):
             atom2 = atom_launch.Atom(FakeCdp(), state=atom_launch.StateReader(self.home), assets_dir=only_atom)
             self.assertEqual(atom2.first_skin, "atom")
 
+    def test_size_prefs_persist_across_restarts_and_skin_switches(self) -> None:
+        assets = self._two_skin_assets()
+        atom_launch.save_prefs(self.home, {"skin": "atom"})
+        cdp = FakeCdp()
+        atom = atom_launch.Atom(cdp, state=atom_launch.StateReader(self.home), assets_dir=assets)
+        atom.handle({"method": "Target.targetCreated",
+                     "params": {"targetInfo": {"targetId": "t1", "type": "page", "url": "http://127.0.0.1:43210/"}}})
+        attach_id = cdp.sent[-1][3]
+        cdp.sent.clear()
+        atom.handle({"id": attach_id, "result": {"sessionId": "s1"}})
+        add_id = next(i for m, _, _, i in cdp.sent if m == "Page.addScriptToEvaluateOnNewDocument")
+        first_probe = next(i for m, p, _, i in cdp.sent if p.get("expression", "").startswith("window.__atom?{n:"))
+        atom.handle({"id": add_id, "result": {"identifier": "script-1"}})
+        atom.handle({"id": first_probe, "result": {"result": {"value": {"n": "atom", "sz": [1.0, 1.0], "f": 1}}}})
+
+        # 1. User adjusts Main & Subagent sliders -> saved to prefs.json, script updated, reload script re-registered
+        self._probe(atom, cdp, {"n": None, "sz": [1.5, 1.8], "f": 0})
+        prefs = atom_launch.load_prefs(self.home)
+        self.assertEqual(prefs, {"skin": "atom", "scale": 1.5, "subScale": 1.8})
+        added = [p["source"] for m, p, _, _ in cdp.sent if m == "Page.addScriptToEvaluateOnNewDocument"]
+        self.assertTrue(added and "const DEFAULT_SCALE=1.5;" in added[-1] and "const DEFAULT_SUB_SCALE=1.8;" in added[-1])
+
+        # 2. Restarting Atom loads saved_scale and saved_sub_scale from prefs.json and inlines them
+        atom2 = atom_launch.Atom(FakeCdp(), state=atom_launch.StateReader(self.home), assets_dir=assets)
+        self.assertEqual(atom2.saved_scale, 1.5)
+        self.assertEqual(atom2.saved_sub_scale, 1.8)
+        self.assertIn("const DEFAULT_SCALE=1.5;", atom2.script)
+        self.assertIn("const DEFAULT_SUB_SCALE=1.8;", atom2.script)
+
+        # 3. Switching skin preserves scale and subScale in prefs.json
+        atom2.sessions["t1"] = "s1"
+        atom2.ready_sessions.add("s1")
+        self._probe(atom2, atom2.cdp, {"n": "cyber", "sz": [1.5, 1.8], "f": 0})
+        self.assertEqual(atom_launch.load_prefs(self.home), {"skin": "cyber", "scale": 1.5, "subScale": 1.8})
+
+        # 4. A second open session reporting its unchanged [1.0, 1.0] does not clobber saved sizes
+        atom2.sessions["t2"] = "s2"
+        atom2.ready_sessions.add("s2")
+        atom2.last_resync["s2"] = time.monotonic() - (atom_launch.RESYNC_SEC + 1.0)
+        atom2.cdp.sent.clear()
+        atom2.poll()
+        p_s2 = next(
+            i for m, p, s, i in atom2.cdp.sent
+            if m == "Runtime.evaluate" and s == "s2" and p.get("expression", "").startswith("window.__atom?{n:")
+        )
+        atom2.handle({"id": p_s2, "result": {"result": {"value": {"n": None, "sz": [1.0, 1.0], "f": 1}}}})
+        self.assertEqual(atom_launch.load_prefs(self.home), {"skin": "cyber", "scale": 1.5, "subScale": 1.8})
+
+        # 5. Resetting sizes back to [1.0, 1.0] on s1 updates prefs.json to 1.0
+        self._probe(atom2, atom2.cdp, {"n": None, "sz": [1.0, 1.0], "f": 0})
+        self.assertEqual(atom_launch.load_prefs(self.home), {"skin": "cyber", "scale": 1.0, "subScale": 1.0})
+
 
 class WsCdpTests(unittest.TestCase):
     def test_ws_framing_masking_ping_and_close(self) -> None:
@@ -736,6 +790,64 @@ class WsCdpTests(unittest.TestCase):
         finally:
             srv_sock.close()
             cli_sock.close()
+
+
+class DiscoverWsUrlTests(unittest.TestCase):
+    def test_discovery_ignores_configured_proxy(self) -> None:
+        ws_url = "ws://127.0.0.1:9/devtools/browser/x"
+        proxy_hits: list[str] = []
+
+        class VersionHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/json/version":
+                    body = json.dumps({"webSocketDebuggerUrl": ws_url}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        class ProxyHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                proxy_hits.append(self.path)
+                body = b"not json"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        version_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), VersionHandler)
+        proxy_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ProxyHandler)
+        version_port = version_srv.server_address[1]
+        proxy_url = f"http://127.0.0.1:{proxy_srv.server_address[1]}"
+        for srv in (version_srv, proxy_srv):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            app = mock.Mock()
+            app.poll.return_value = None
+            with mock.patch.dict(os.environ, {"http_proxy": proxy_url, "HTTP_PROXY": proxy_url}):
+                # urllib only consults no_proxy when it is set; drop it so
+                # the proxy env above is the only influence on routing.
+                os.environ.pop("no_proxy", None)
+                os.environ.pop("NO_PROXY", None)
+                got = atom_launch._discover_ws_url(version_port, app, timeout=2.0)
+            self.assertEqual(got, ws_url)
+            self.assertEqual(proxy_hits, [])
+        finally:
+            version_srv.shutdown()
+            version_srv.server_close()
+            proxy_srv.shutdown()
+            proxy_srv.server_close()
 
 
 class WindowsPipeTests(unittest.TestCase):
@@ -922,6 +1034,92 @@ class PreviewToolsTests(unittest.TestCase):
             evals3 = [p["expression"] for _, p, _, _ in cdp.sent]
             self.assertTrue(any('__resetSkin("v2-wardrobe")' in e for e in evals3))
             self.assertTrue(any('__loadState("v2-wardrobe","idle",' in e and b64["orchestrator"] in e for e in evals3))
+
+    def test_wardrobe_ui_orchestrator_survives_hook_model_hops_and_empty_probes(self) -> None:
+        import base64
+        with tempfile.TemporaryDirectory() as tmp:
+            assets = Path(tmp) / "assets"
+            wdir = assets / "v2-wardrobe"
+            variants = ["carbon", "neon", "hydrogen", "orchestrator"]
+            raw_bytes = {}
+            for v in variants:
+                vdir = wdir if v == "carbon" else (wdir / "variants" / v)
+                vdir.mkdir(parents=True)
+                payload = f"webp-{v}".encode()
+                raw_bytes[v] = payload
+                for st in ("idle", "listening"):
+                    (vdir / f"{st}.json").write_text(json.dumps({"w": 150, "h": 120, "cols": 1, "durations": [80], "loop": [0, 0]}))
+                    (vdir / f"{st}.webp").write_bytes(payload)
+            b64 = {v: base64.b64encode(p).decode() for v, p in raw_bytes.items()}
+            (wdir / "skin.json").write_text(json.dumps({
+                "name": "Nobility Outfits",
+                "tagline": "Model-reactive rank attire",
+                "accent": "#fbbf24",
+                "defaultVariant": "carbon",
+                "variants": variants,
+            }))
+
+            cdp = FakeCdp()
+            home = Path(tmp) / "home"
+            (home / "convs").mkdir(parents=True)
+            sr = atom_launch.StateReader(home)
+            atom = atom_launch.Atom(cdp, state=sr, assets_dir=assets)
+            atom.sessions["t1"] = "s1"
+
+            # 1. Initial probe already includes uiModel and loads "orchestrator" on first sync (no "carbon" flash)
+            atom.probe_session("s1")
+            p1 = cdp.sent[0][3]
+            self.assertIn("uiModel", cdp.sent[0][1]["expression"])
+            cdp.sent.clear()
+            atom.handle({"id": p1, "result": {"result": {"value": {"n": "v2-wardrobe", "m": "Orchestrator", "f": True}}}})
+            self.assertEqual(atom.session_ui_model["s1"], "Orchestrator")
+            self.assertEqual(atom.session_variant["s1"], "orchestrator")
+            evals1 = [p["expression"] for _, p, _, _ in cdp.sent]
+            self.assertTrue(any('__loadState("v2-wardrobe","idle",' in e and b64["orchestrator"] in e for e in evals1))
+            self.assertFalse(any(b64["carbon"] in e for e in evals1))
+
+            # 2. Backend planner/executor hook hops (fromHook=True) must NOT override UI "Orchestrator"
+            for model_name in ("gemini-4-carbon-medium", "gemini-3.8-flash"):
+                cdp.sent.clear()
+                (home / "limits.json").write_text(json.dumps({
+                    "activeModel": model_name,
+                    "activeKey": model_name,
+                    "fromHook": True,
+                    "models": {},
+                }))
+                atom.poll(force=True)
+                self.assertEqual(atom.session_variant["s1"], "orchestrator")
+                self.assertFalse(any('__resetSkin("v2-wardrobe")' in p["expression"] for _, p, _, _ in cdp.sent))
+
+            # 3. Transient empty uiModel probe must NOT wipe out known "Orchestrator"
+            atom.last_resync["s1"] = time.monotonic() - (atom_launch.RESYNC_SEC + 1.0)
+            cdp.sent.clear()
+            atom.poll(force=True)
+            p2 = cdp.sent[0][3]
+            cdp.sent.clear()
+            atom.handle({"id": p2, "result": {"result": {"value": {"n": None, "m": "", "f": False}}}})
+            self.assertEqual(atom.session_ui_model["s1"], "Orchestrator")
+            self.assertEqual(atom.session_variant["s1"], "orchestrator")
+
+            # 4. Manual trigger_state.set_model (fromHook absent) still switches immediately
+            cdp.sent.clear()
+            (home / "limits.json").write_text(json.dumps({
+                "activeModel": "hydrogen",
+                "activeKey": "hydrogen",
+                "models": {},
+            }))
+            atom.poll(force=True)
+            self.assertEqual(atom.session_variant["s1"], "hydrogen")
+
+            # 5. Explicit UI picker change switches immediately
+            atom.last_resync["s1"] = time.monotonic() - (atom_launch.RESYNC_SEC + 1.0)
+            cdp.sent.clear()
+            atom.poll(force=True)
+            p3 = cdp.sent[0][3]
+            cdp.sent.clear()
+            atom.handle({"id": p3, "result": {"result": {"value": {"n": None, "m": "Carbon", "f": False}}}})
+            self.assertEqual(atom.session_ui_model["s1"], "Carbon")
+            self.assertEqual(atom.session_variant["s1"], "carbon")
 
     def test_trigger_state_supports_mood_flag_and_gallery_exists(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1257,7 +1455,7 @@ class PreviewToolsTests(unittest.TestCase):
 
     def test_compacted_scripts_pass_node_check_and_cap(self) -> None:
         boot = atom_launch.build_bootstrap_script()
-        self.assertLess(len(boot.encode("utf-8")), 36000)
+        self.assertLess(len(boot.encode("utf-8")), atom_launch.BOOTSTRAP_MAX_BYTES)
         for js in (boot, atom_launch.build_lab_script(), atom_launch.build_swarm_script()):
             subprocess.run(["node", "--check", "-"], input=js, text=True, encoding="utf-8", check=True)
 
@@ -1399,3 +1597,98 @@ class LinuxAppBinaryTests(unittest.TestCase):
         self.assertEqual(atom_launch._linux_app_binary(), "/opt/Antigravity/antigravity")  # not found: default
         real = self._exe(self.home / "Antigravity-2.30" / "Antigravity")
         self.assertEqual(atom_launch._linux_app_binary(), str(real))
+
+
+class InstallerAndMarketplaceTests(unittest.TestCase):
+    def test_marketplace_manifest_and_readme_are_compliant(self) -> None:
+        manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("name"), "atom")
+        self.assertTrue(str(manifest.get("description") or "").strip())
+        self.assertEqual(manifest.get("license"), "MIT")
+
+        readme = (ROOT / ".antigravity-plugin" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("not affiliated with or endorsed by Google", readme)
+        self.assertIn("https://antigravity.google/terms", readme)
+        self.assertNotIn("atom_launch.py", readme)
+        self.assertNotIn("install.sh", readme)
+        self.assertNotIn("install.ps1", readme)
+
+    def test_install_sh_does_not_copy_antigravity_icns(self) -> None:
+        script = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertNotIn("Antigravity.app/Contents/Resources", script)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux desktop launcher tests")
+    def test_install_sh_linux_default_separate_and_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            xdg_data = home / ".local" / "share"
+            apps = xdg_data / "applications"
+            plugins = home / ".gemini" / "config" / "plugins"
+            env = {
+                **os.environ,
+                "HOME": str(home),
+                "XDG_DATA_HOME": str(xdg_data),
+                "ANTIGRAVITY_PLUGINS_DIR": str(plugins),
+                "NO_COLOR": "1",
+            }
+            apps.mkdir(parents=True)
+            main_desktop = apps / "antigravity.desktop"
+            sep_desktop = apps / "antigravity-atom.desktop"
+            sep_desktop.write_text("[Desktop Entry]\nName=Antigravity (Atom)\nX-Atom-Mascot=true\n", encoding="utf-8")
+
+            # 1. Default install takes over antigravity.desktop and cleans up 1.2.2's antigravity-atom.desktop.
+            res = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(main_desktop.is_file())
+            self.assertFalse(sep_desktop.exists())
+            content = main_desktop.read_text(encoding="utf-8")
+            self.assertIn("Name=Antigravity\n", content)
+            self.assertIn("(with Atom)", content)
+            self.assertIn(f"Icon={ROOT / 'assets' / 'logo.png'}", content)
+            self.assertIn("MimeType=x-scheme-handler/antigravity;", content)
+            self.assertIn("X-Atom-Mascot=true", content)
+            self.assertEqual((plugins / "atom").resolve(), ROOT.resolve())
+
+            # 2. --separate-launcher adds antigravity-atom.desktop and restores stock Antigravity.
+            res = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--separate-launcher"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(sep_desktop.is_file())
+            self.assertFalse(main_desktop.exists())
+            sep_content = sep_desktop.read_text(encoding="utf-8")
+            self.assertIn("Name=Antigravity (Atom)\n", sep_content)
+            self.assertIn("X-Atom-Mascot=true", sep_content)
+            self.assertNotIn("MimeType=x-scheme-handler/antigravity;", sep_content)
+
+            # 3. --replace-launcher compatibility alias restores antigravity.desktop and removes antigravity-atom.desktop.
+            res = subprocess.run(
+                ["bash", str(ROOT / "install.sh"), "--replace-launcher"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(main_desktop.is_file())
+            self.assertFalse(sep_desktop.exists())
+
+            # 4. --uninstall removes Atom's launcher and plugin symlink.
+            res = subprocess.run(["bash", str(ROOT / "install.sh"), "--uninstall"], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertFalse(main_desktop.exists())
+            self.assertFalse((plugins / "atom").exists())
+
+            # 5. Foreign antigravity.desktop is never overwritten; default falls back to antigravity-atom.desktop.
+            main_desktop.write_text("[Desktop Entry]\nName=Antigravity\nExec=/opt/Antigravity/antigravity %U\n", encoding="utf-8")
+            res = subprocess.run(["bash", str(ROOT / "install.sh")], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("Exec=/opt/Antigravity/antigravity %U", main_desktop.read_text(encoding="utf-8"))
+            self.assertTrue(sep_desktop.is_file())
+            self.assertIn("Name=Antigravity (Atom)\n", sep_desktop.read_text(encoding="utf-8"))
+            res = subprocess.run(["bash", str(ROOT / "install.sh"), "--uninstall"], env=env, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(main_desktop.is_file())
+            self.assertFalse(sep_desktop.exists())

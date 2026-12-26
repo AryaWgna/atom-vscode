@@ -5,6 +5,8 @@
 
   const SKIN_NAMES = __ATOM_SKIN_NAMES__;
   const DEFAULT_SKIN = "__ATOM_DEFAULT_SKIN__";
+  const DEFAULT_SCALE = __ATOM_DEFAULT_SCALE__;
+  const DEFAULT_SUB_SCALE = __ATOM_DEFAULT_SUB_SCALE__;
   const SIZE = { min: 72, max: 132, ofBar: 0.09 };
   const INSET = 20;
   const SINK = 0.015;
@@ -51,6 +53,14 @@
   let skin = skinNames.includes(DEFAULT_SKIN) ? DEFAULT_SKIN : (skinNames.includes(savedSkin) ? savedSkin : (skinNames.includes(FIRST_SKIN) ? FIRST_SKIN : skinNames[0]));
   const savedAlign = readStorage("atom.align");
   let align = savedAlign === "left" ? "left" : "right";
+  const smoothFor = (n) => !/^(?:v2(?:-wardrobe)?|mad-scientist)(?:@|$)/.test(n || "");
+  const cSc = (v) => (v = parseFloat(v), isFinite(v) ? M.round(M.min(3, M.max(0.5, v)) * 100) / 100 : 1);
+  let scale = cSc(readStorage("atom.scale") ?? DEFAULT_SCALE), subScale = cSc(readStorage("atom.subScale") ?? DEFAULT_SUB_SCALE);
+  const setSizes = (a, b) => {
+    if (a != null) writeStorage("atom.scale", `${scale = cSc(a)}`);
+    if (b != null) writeStorage("atom.subScale", `${subScale = cSc(b)}`);
+    place(); scheduleTick();
+  };
 
   const sheets = {};
   const recolouring = new Set();
@@ -218,7 +228,7 @@
     return cachedRecolour(`${skinName}:${state}`, source.bitmap, look, source.w, source.h, (bitmap) => {
       const own = sheets[skinName];
       if (!own) { closeBmp(bitmap); return; }
-      const nextEntry = { ...source, bitmap, look: { speed: look.speed } };
+      const nextEntry = { ...source, bitmap, look: { speed: look.speed }, _mood: null, _moodSrc: null };
       own[state] = nextEntry;
       if (moodColor) ensureMoodBitmap(skinName, state, nextEntry, moodColor);
       if (skinName === skin && playing === state) {
@@ -417,9 +427,9 @@
     };
     if (box) {
       const q = [box];
-      for (let i = 0; i < q.length && i < 80; i++) {
+      for (let i = 0; i < q.length && i < 200; i++) {
         const el = q[i];
-        if (!el || isEd(el)) continue;
+        if (!el || isEd(el) || /^svg$/i.test(el.tagName)) continue;
         for (const c of el.children || []) q.push(c);
         if (el === box) continue;
         const tid = attr(el, "data-testid"), aria = attr(el, "aria-label"), role = attr(el, "role"), t = txt(el);
@@ -430,7 +440,7 @@
         if (!fb && (/^(?:BUTTON|SELECT)$/.test(el.tagName) || role === "button" || role === "combobox") && t && t.length <= 48 && MF_RE.test(t) && !DQ_RE.test(t)) fb = t;
         chkQ(el);
       }
-      nextUi = nextUi || fb;
+      nextUi = (nextUi && MF_RE.test(nextUi) ? nextUi : fb) || nextUi;
       // Siblings holding rendered prose (p/li/pre) are chat, not a quota banner.
       if (!qt) for (const el of box.parentElement?.children || []) if (el !== box && !el.querySelector?.("p,li,pre")) chkQ(el);
     }
@@ -804,7 +814,7 @@
       canvas.style.width = `${w / dpr}px`;
       canvas.style.height = `${h / dpr}px`;
     }
-    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingEnabled = smoothFor(swarmApi?.leadSkin?.() || skin);
     ctx.imageSmoothingQuality = "low";
     ctx.clearRect(0, 0, w, h);
 
@@ -925,7 +935,7 @@
       return;
     }
     const baseW = M.min(SIZE.max, M.max(SIZE.min, r.width * SIZE.ofBar));
-    const width = M.round(baseW * (swarmApi ? swarmApi.scale() : 1));
+    const width = M.round(baseW * scale * (swarmApi ? swarmApi.scale() : 1));
     const height = (width * sheet.h) / sheet.w;
 
     // Lightweight modal occlusion check (avoids elementFromPoint forced reflows).
@@ -1016,7 +1026,7 @@
       const previews = (labReq === "lab" || labApi?.isOpen()) ? skinNames.filter((n) => !sheets[n]?.idle) : null;
       return previews && (!labApi || previews.length) ? { lab: !labApi, previews } : null;
     },
-    setSkin, openLab, closeLab, openMenu,
+    setSkin, openLab, closeLab, openMenu, setSizes,
     __markSynced(n) { if (n === skin) syncedSkin = n; },
     __mountLab(factory) {
       if (destroyed || typeof factory !== "function") return;
@@ -1024,6 +1034,7 @@
       labApi = factory({
         host, skinNames, getSkin: () => skin, selectSkin: setSkin,
         getAlign: () => align, toggleAlign, canDance: () => !(moodBlocksDance() || limitSleep),
+        getSizes: () => [scale, subScale], setSizes, smoothFor,
         dance: triggerDance, getSheet: (n, st) => (sheets[n] && (sheets[n][st] || sheets[n].idle)) || null,
         onClose: () => { if (labReq === "lab") labReq = null; },
       });
@@ -1040,6 +1051,7 @@
         getSheet: (st, sk) => sheets[sk || skin]?.[st] || null,
         curSheet: () => (sheet ? { sheet, frame, state: playing } : null),
         skin: () => skin, mood: () => mood, ensureMood: ensureMoodBitmap,
+        mainScale: () => scale, subScale: () => subScale, smoothFor,
         drawSheet: drawSheetFrame, loopRange, place, scheduleTick,
         refresh: (withCurtain) => {
           if (!activated || !playing) return;
@@ -1166,7 +1178,7 @@
         labOpen: Boolean(labReq === "lab" || labApi?.isOpen()),
         menuOpen: Boolean(labReq === "menu" || labApi?.isMenuOpen()),
         swarm: swarmApi ? swarmApi.info() : null,
-        uiModel, pending, reaction, widthCss, frame,
+        uiModel, pending, reaction, widthCss, scale, subScale, frame,
         frames: sheet && sheet.durations.length, activated,
       };
     },

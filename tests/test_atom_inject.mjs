@@ -15,6 +15,8 @@ function makeHarness({
   preDom = false,
   skinNames = ["atom"],
   defaultSkin = "",
+  defaultScale = null,
+  defaultSubScale = null,
   initialStorage = null,
   imageSize = { w: 200, h: 160 },
   onSeedPixels = null,
@@ -121,22 +123,26 @@ function makeHarness({
       this.listeners.get(type).push(fn);
     }
     getContext() {
+      if (this._ctx) return this._ctx;
+      let tx = 0, ty = 0;
+      const stack = [];
       const ctxObj = {
         imageSmoothingEnabled: false,
         imageSmoothingQuality: "low",
         globalAlpha: 1,
         fillStyle: "#000000",
-        save() {},
-        restore() {},
+        save() { stack.push([tx, ty]); },
+        restore() { const p = stack.pop(); if (p) [tx, ty] = p; },
         beginPath() {},
         rect() {},
         clip() {},
-        translate() {},
+        translate(dx = 0, dy = 0) { tx += dx; ty += dy; },
         rotate() {},
         clearRect() {},
-        fillRect(x, y, w, h) { fillCalls.push({ x, y, w, h, fillStyle: ctxObj.fillStyle, alpha: ctxObj.globalAlpha }); },
-        drawImage(_bmp, sx, sy) { drawCalls.push({ sx, sy, alpha: ctxObj.globalAlpha }); },
+        fillRect(x, y, w, h) { fillCalls.push({ x, y, w, h, cy: y + ty, fillStyle: ctxObj.fillStyle, alpha: ctxObj.globalAlpha }); },
+        drawImage(bmp, sx, sy) { drawCalls.push({ sx, sy, alpha: ctxObj.globalAlpha, smoothing: ctxObj.imageSmoothingEnabled, closed: Boolean(bmp?.closed) }); },
       };
+      this._ctx = ctxObj;
       return ctxObj;
     }
     getClientRects() { return [this.getBoundingClientRect()]; }
@@ -309,7 +315,9 @@ function makeHarness({
 
   const source = INJECT_SRC
     .replace("const SKIN_NAMES = __ATOM_SKIN_NAMES__;", `const SKIN_NAMES = ${JSON.stringify(skinNames)};`)
-    .replace('"__ATOM_DEFAULT_SKIN__"', JSON.stringify(defaultSkin));
+    .replace('"__ATOM_DEFAULT_SKIN__"', JSON.stringify(defaultSkin))
+    .replace("__ATOM_DEFAULT_SCALE__", JSON.stringify(defaultScale))
+    .replace("__ATOM_DEFAULT_SUB_SCALE__", JSON.stringify(defaultSubScale));
   vm.runInNewContext(source, windowObj);
 
   async function flushMicrotasks() {
@@ -1017,6 +1025,28 @@ test("setMood tints across active work states lazily and cools smoothly on clear
   assert.ok(h.createdBitmaps.length >= 4 && h.createdBitmaps.every((b) => b.closed));
 });
 
+test("a recoloured stand-in never closes the mood tint its source sheet still draws", async () => {
+  const h = makeHarness();
+  const b64 = Buffer.from("webp").toString("base64");
+  await h.window.__atom.__loadSkin("atom", { idle: { webp: b64, w: 200, h: 160, cols: 4, durations: [100, 100, 100, 100] } });
+  await h.advance(20);
+
+  // Angry while idle builds idle's own mood tint.
+  h.window.__atom.setMood("angry");
+  await h.advance(800);
+  // "thinking" is missing, so it plays a recoloured stand-in of idle, then tints that too.
+  h.window.__atom.setBase("thinking");
+  await h.advance(1500);
+  assert.equal(h.window.__atom.state.playing, "thinking");
+  h.window.__atom.setBase("idle");
+  h.drawCalls.length = 0;
+  await h.advance(1500);
+  assert.equal(h.window.__atom.state.playing, "idle");
+  assert.ok(h.drawCalls.length > 0);
+  assert.ok(h.drawCalls.every((d) => !d.closed), "idle must not draw a closed mood bitmap");
+  h.window.__atom.destroy();
+});
+
 test("anti-blitz MIN_DWELL_MS prevents rapid busy-state flicker while keeping idle wakeups fast", async () => {
   const h = makeHarness();
   const sheetSpec = (n = 4) => ({
@@ -1349,7 +1379,7 @@ test("right-click opens lazy context menu, toggles side, and opens Atom Lab to s
   assert.equal(labHost.style.display, "block");
   const menuEl = labHost.shadow.querySelector(".menu");
   assert.equal(menuEl.style.display, "flex");
-  assert.equal(menuEl.children.length, 3);
+  assert.equal(menuEl.children.length, 4);
 
   // Clicking "Move to Left" updates alignment and closes the menu
   const alignBtn = menuEl.children[2];
@@ -1627,7 +1657,19 @@ test("detects Carbon/Neon/Hydrogen/Orchestrator uiModel and swaps wardrobe via _
   await h.window.__atom.__loadSkin("atom", fakeSkinPayload());
   await h.advance(20);
 
-  // Attach a model-picker BUTTON matching MF_RE without needing "model" in data-testid
+  // Attach a model-picker BUTTON matching MF_RE without needing "model" in data-testid,
+  // preceded by >80 SVG/chip nodes and an unrelated "Model effort: Medium" button.
+  for (let i = 0; i < 45; i++) {
+    const svg = h.createEl("svg");
+    svg.appendChild(h.createEl("path"));
+    svg.appendChild(h.createEl("circle"));
+    h.boxes[0]._bar.appendChild(svg);
+  }
+  const effortBtn = h.createEl("BUTTON");
+  effortBtn.setAttribute("aria-label", "Model effort");
+  effortBtn.textContent = "Medium";
+  h.boxes[0]._bar.appendChild(effortBtn);
+
   const picker = h.createEl("BUTTON");
   picker.textContent = "Orchestrator";
   h.boxes[0]._bar.appendChild(picker);
@@ -2284,4 +2326,325 @@ test("6->7 rolls +1 bucket to scoop 6th mini into +2, and 7->6 sends +1 bucket b
   assert.equal(bucketCanvas.style.display, "none");
 
   h.window.__atom.destroy();
+});
+
+test("right-click menu size sliders resize Main Atom and Subagents live, persist, clamp, and reset", async () => {
+  const h = makeHarness();
+  await h.window.__atom.__loadSkin("atom", fakeSkinPayload());
+  await h.advance(20);
+  const swarmBox = h.mountSwarm();
+  const baseWidth = h.window.__atom.state.widthCss;
+  assert.equal(h.window.__atom.state.scale, 1);
+  assert.equal(h.window.__atom.state.subScale, 1);
+
+  h.window.__atom.setSwarm({
+    count: 7,
+    workers: ["w0", "w1", "w2", "w3", "w4", "w5", "w6"].map((id) => ({ id, state: "working", mood: null })),
+    messages: [],
+  });
+  await h.advance(1800);
+  const swarmMainWidth = h.window.__atom.state.widthCss;
+  const bucketCanvas = swarmBox.children[0];
+  const miniCanvas = swarmBox.children[2];
+  const origMiniW = miniCanvas.width;
+  const origBucketW = bucketCanvas.width;
+  const origVisibleMinis = h.window.__atom.state.swarm.minis;
+
+  // Open context menu and mount Lab
+  h.triggerHitContextMenu({ clientX: 900, clientY: 500 });
+  const labHost = h.mountLab([{ id: "atom", name: "Atom", tagline: "Original", accent: "#38bdf8", states: 19 }]);
+  const menuEl = labHost.shadow.querySelector(".menu");
+  const sizeBox = menuEl.children[3];
+  const resetBtn = sizeBox.children[0].children[1];
+  const mainSlider = sizeBox.children[1].children[1];
+  const mainVal = sizeBox.children[1].children[0].children[1];
+  const subSlider = sizeBox.children[2].children[1];
+  const subVal = sizeBox.children[2].children[0].children[1];
+
+  assert.equal(resetBtn.hidden, true);
+  assert.equal(mainSlider.value, "100");
+  assert.equal(mainVal.textContent, "100%");
+  assert.equal(subSlider.value, "100");
+  assert.equal(subVal.textContent, "100%");
+
+  // Adjust Main slider to 150%
+  mainSlider.value = "150";
+  for (const fn of mainSlider.listeners.get("input") || []) fn({ stopPropagation() {} });
+  assert.equal(h.window.__atom.state.scale, 1.5);
+  assert.equal(h.storage.get("atom.scale"), "1.5");
+  assert.equal(mainVal.textContent, "150%");
+  assert.equal(resetBtn.hidden, false);
+  assert.ok(h.window.__atom.state.widthCss > baseWidth, "expected Main Atom widthCss to grow");
+
+  // Adjust Subagents slider to 180% -> resizes minis & bucket live and shrinks visible cap if needed
+  subSlider.value = "180";
+  for (const fn of subSlider.listeners.get("input") || []) fn({ stopPropagation() {} });
+  await h.advance(32);
+  assert.equal(h.window.__atom.state.subScale, 1.8);
+  assert.equal(h.storage.get("atom.subScale"), "1.8");
+  assert.equal(subVal.textContent, "180%");
+  assert.ok(miniCanvas.width > origMiniW, "expected mini canvas to grow");
+  assert.ok(bucketCanvas.width > origBucketW, "expected overflow bucket canvas to grow");
+  assert.ok(h.window.__atom.state.swarm.minis <= origVisibleMinis, "expected visible cap to adjust when minis grow");
+
+  // Reset restores (1, 1), updates storage, resizes back, and hides Reset
+  for (const fn of resetBtn.listeners.get("click") || []) fn({ stopPropagation() {} });
+  await h.advance(32);
+  assert.equal(h.window.__atom.state.scale, 1);
+  assert.equal(h.window.__atom.state.subScale, 1);
+  assert.equal(h.storage.get("atom.scale"), "1");
+  assert.equal(h.storage.get("atom.subScale"), "1");
+  assert.equal(h.window.__atom.state.widthCss, swarmMainWidth);
+  assert.equal(miniCanvas.width, origMiniW);
+  assert.equal(bucketCanvas.width, origBucketW);
+  assert.equal(resetBtn.hidden, true);
+  h.window.__atom.destroy();
+
+  // Reloading restores valid saved scales and clamps out-of-range / invalid values
+  const h2 = makeHarness({ initialStorage: { "atom.scale": "1.35", "atom.subScale": "99" } });
+  assert.equal(h2.window.__atom.state.scale, 1.35);
+  assert.equal(h2.window.__atom.state.subScale, 3);
+  h2.window.__atom.destroy();
+
+  const h3 = makeHarness({ initialStorage: { "atom.scale": "0.1", "atom.subScale": "bad" } });
+  assert.equal(h3.window.__atom.state.scale, 0.5);
+  assert.equal(h3.window.__atom.state.subScale, 1);
+  h3.window.__atom.destroy();
+});
+
+test("Main and Subagent size sliders are decoupled and Big Atom swarm animation steps smoothly when scaled", async () => {
+  const h = makeHarness();
+  await h.window.__atom.__loadSkin("atom", fakeSkinPayload());
+  await h.advance(20);
+  const swarmBox = h.mountSwarm();
+  h.window.__atom.setSwarm({
+    count: 7,
+    workers: ["w0", "w1", "w2", "w3", "w4", "w5", "w6"].map((id) => ({ id, state: "working", mood: null })),
+    messages: [],
+  });
+  await h.advance(1800);
+
+  const bucketCanvas = swarmBox.children[0];
+  const miniCanvas = swarmBox.children[2];
+  const origMainW = h.window.__atom.state.widthCss;
+  const origMiniW = miniCanvas.width;
+  const origBucketW = bucketCanvas.width;
+
+  // Scaling Main Atom up must NOT resize Subagents or overflow bucket
+  h.window.__atom.setSizes(1.8, null);
+  await h.advance(48);
+  assert.ok(h.window.__atom.state.widthCss > origMainW, "expected Main Atom to grow");
+  assert.equal(miniCanvas.width, origMiniW, "expected mini width to stay independent of Main slider");
+  assert.equal(bucketCanvas.width, origBucketW, "expected bucket width to stay independent of Main slider");
+
+  // Scaling Subagents up must NOT resize Main Atom
+  const scaledMainW = h.window.__atom.state.widthCss;
+  h.window.__atom.setSizes(null, 1.6);
+  await h.advance(48);
+  assert.equal(h.window.__atom.state.widthCss, scaledMainW, "expected Main Atom to stay independent of Subagent slider");
+  assert.ok(miniCanvas.width > origMiniW, "expected mini to grow with Subagent slider");
+  assert.ok(bucketCanvas.width > origBucketW, "expected bucket to grow with Subagent slider");
+
+  // Big Atom swarm grow animation steps smoothly at 200% Main scale (multiple distinct intermediate widths)
+  h.window.__atom.setSwarm({ count: 0, workers: [], messages: [] });
+  await h.advance(5000);
+  h.window.__atom.setSizes(2, 1);
+  assert.equal(h.window.__atom.state.swarm.scale, 1);
+  const idleScaledW = h.window.__atom.state.widthCss;
+  h.window.__atom.setSwarm({ count: 4, workers: ["a", "b", "c", "d"].map((id) => ({ id, state: "working", mood: null })), messages: [] });
+  const widths = new Set([idleScaledW]);
+  for (let i = 0; i < 20; i++) {
+    await h.advance(16);
+    widths.add(h.window.__atom.state.widthCss);
+  }
+  assert.ok(widths.size >= 6, `expected smooth multi-step grow at 2x scale, saw widths: ${[...widths]}`);
+
+  // Big Atom swarm shrink animation also steps smoothly at 200% Main scale
+  await h.advance(1000);
+  const grownScaledW = h.window.__atom.state.widthCss;
+  h.window.__atom.setSwarm({ count: 0, workers: [], messages: [] });
+  const shrinkWidths = new Set([grownScaledW]);
+  for (let i = 0; i < 90; i++) {
+    await h.advance(40);
+    shrinkWidths.add(h.window.__atom.state.widthCss);
+  }
+  assert.ok(shrinkWidths.size >= 6, `expected smooth multi-step shrink at 2x scale, saw widths: ${[...shrinkWidths]}`);
+  assert.equal(h.window.__atom.state.widthCss, idleScaledW, "expected shrink to return to idle 2x width");
+  h.window.__atom.destroy();
+});
+
+test("pixel-art skins use nearest-neighbor while smooth skins keep smoothing across Main, Subagents, and Lab", async () => {
+  const pixelSkins = ["v2", "v2-wardrobe", "mad-scientist"];
+  const smoothSkins = ["atom", "base-qt", "chibi", "neon-cat"];
+  const allSkins = [...smoothSkins, ...pixelSkins];
+  const h = makeHarness({ skinNames: allSkins, defaultSkin: "atom" });
+  for (const s of [...allSkins, "v2-wardrobe@orchestrator", "v2-wardrobe@neon"]) {
+    await h.window.__atom.__loadSkin(s, fakeSkinPayload());
+  }
+  await h.advance(20);
+  const mainCanvas = h.docEl.children.find((c) => c.id === "atom-mascot").shadow.querySelector("canvas");
+
+  for (const s of pixelSkins) {
+    h.window.__atom.setSkin(s);
+    await h.advance(1500);
+    assert.equal(mainCanvas._ctx.imageSmoothingEnabled, false, `expected nearest-neighbor for Main ${s}`);
+  }
+  for (const s of smoothSkins) {
+    h.window.__atom.setSkin(s);
+    await h.advance(1500);
+    assert.equal(mainCanvas._ctx.imageSmoothingEnabled, true, `expected smoothing for Main ${s}`);
+  }
+
+  // Swarm: smooth Main ("atom") puts on v2-wardrobe@orchestrator -> nearest-neighbor;
+  // neon variant worker -> nearest-neighbor; plain worker on "atom" -> smoothing
+  const swarmBox = h.mountSwarm();
+  h.window.__atom.setSkin("atom");
+  await h.advance(1500);
+  h.window.__atom.setSwarm({
+    count: 2,
+    workers: [
+      { id: "w-neon", state: "working", mood: null, variant: "neon" },
+      { id: "w-plain", state: "working", mood: null },
+    ],
+    messages: [],
+  });
+  await h.advance(1500);
+  assert.equal(mainCanvas._ctx.imageSmoothingEnabled, false, "expected nearest-neighbor for orchestrator lead outfit");
+  const miniCanvases = swarmBox.children.slice(2);
+  assert.equal(miniCanvases[0]._ctx.imageSmoothingEnabled, false, "expected nearest-neighbor for v2-wardrobe@neon mini");
+  assert.equal(miniCanvases[1]._ctx.imageSmoothingEnabled, true, "expected smoothing for atom mini");
+
+  // Atom Lab preview cards match pixel-art vs smooth per card
+  h.window.__atom.openLab();
+  const labHost = h.mountLab(allSkins.map((id) => ({ id, name: id, tagline: "", accent: "#38bdf8", states: 19 })));
+  await h.advance(32);
+  const grid = labHost.shadow.querySelector(".grid");
+  for (const card of grid.children) {
+    const id = card.dataset.skin;
+    const cv = card.children[1].children[1];
+    assert.equal(
+      cv._ctx.imageSmoothingEnabled,
+      !pixelSkins.includes(id),
+      `expected Lab card ${id} smoothing=${!pixelSkins.includes(id)}`,
+    );
+  }
+  h.window.__atom.destroy();
+});
+
+test("fxCanvas top padding expands when Subagents are taller than Main Atom so bubbles never clip", async () => {
+  const h = makeHarness();
+  await h.window.__atom.__loadSkin("atom", fakeSkinPayload());
+  await h.advance(20);
+  const swarmBox = h.mountSwarm();
+  const fxCanvas = swarmBox.children[1];
+
+  // Normal 100%/100%: padTop stays 36px
+  h.window.__atom.setSwarm({
+    count: 1,
+    workers: [{ id: "w0", state: "working", mood: null, err: true }],
+    messages: [],
+  });
+  await h.advance(900);
+  assert.match(fxCanvas.style.transform, /translate\(-?\d+px, -36px\)/);
+
+  // Small Main (50%) + Tall Subagents (200%): padTop expands > 36 and all alert/chat bubble pixels stay >= 0
+  h.window.__atom.setSizes(0.5, 2.0);
+  h.window.__atom.setSwarm({
+    count: 1,
+    workers: [{ id: "w0", state: "working", mood: null, err: true }],
+    messages: [{ id: "m1", from: "w0", to: "main" }],
+  });
+  h.fillCalls.length = 0;
+  await h.advance(48);
+  const m = /translate\(-?\d+px, -(\d+)px\)/.exec(fxCanvas.style.transform);
+  assert.ok(m, `unexpected fxCanvas transform: ${fxCanvas.style.transform}`);
+  const padTop = Number(m[1]);
+  assert.ok(padTop > 36, `expected expanded padTop > 36 when minis are taller than Main, got ${padTop}`);
+  assert.ok(h.fillCalls.length > 0, "expected alert/chat bubble fillRect calls on fxCanvas");
+  assert.ok(h.fillCalls.every((c) => c.cy >= 0), `expected no clipped bubble pixels (cy < 0), min cy=${Math.min(...h.fillCalls.map((c) => c.cy))}`);
+
+  // DPR = 2 + narrow prompt bar where overflow bucket is active and taller than Main
+  h.window.devicePixelRatio = 2;
+  h.setBarRect({ left: 100, right: 360, width: 260 });
+  h.window.__atom.setSizes(0.5, 2.0);
+  h.window.__atom.setSwarm({
+    count: 5,
+    workers: ["w0", "w1", "w2", "w3", "w4"].map((id) => ({ id, state: "working", mood: null })),
+    messages: [],
+  });
+  await h.advance(1200);
+  h.window.__atom.setSwarm({
+    count: 5,
+    workers: ["w0", "w1", "w2", "w3", "w4"].map((id) => ({ id, state: "working", mood: null })),
+    messages: [{ id: "m-bucket", from: "w4", to: "main" }],
+  });
+  h.fillCalls.length = 0;
+  await h.advance(500);
+  const m2 = /translate\(-?\d+px, -(\d+)px\)/.exec(fxCanvas.style.transform);
+  assert.ok(m2 && Number(m2[1]) > 36, `expected expanded padTop at dpr=2 with active bucket, got ${fxCanvas.style.transform}`);
+  assert.ok(h.fillCalls.length > 0, "expected bucket chat/arc fillRect calls");
+  assert.ok(h.fillCalls.every((c) => c.cy >= 0), `expected no clipped pixels at dpr=2 with bucket, min cy=${Math.min(...h.fillCalls.map((c) => c.cy))}`);
+  h.window.__atom.destroy();
+});
+
+test("right-click menu bottom-edge flip uses actual menuEl.offsetHeight with 226 fallback", async () => {
+  const h = makeHarness();
+  await h.window.__atom.__loadSkin("atom", fakeSkinPayload());
+  await h.advance(20);
+  h.triggerHitContextMenu({ clientX: 300, clientY: 200 });
+  const labHost = h.mountLab([{ id: "atom", name: "Atom", tagline: "", accent: "#38bdf8", states: 19 }]);
+  const menuEl = labHost.shadow.querySelector(".menu");
+  h.window.__atom.openMenu(300, 200); // close initial menu
+
+  // Simulate real browser behavior: offsetHeight is only non-zero once display === "flex"
+  let mockH = 280;
+  Object.defineProperty(menuEl, "offsetHeight", {
+    get() { return menuEl.style.display === "flex" ? mockH : 0; },
+    configurable: true,
+  });
+
+  // With offsetHeight=280 and vh=800, py=540 would clip below (540+6+280=826 > 792) -> flips up to 540-280=260
+  h.window.__atom.openMenu(300, 540);
+  assert.equal(menuEl.style.display, "flex");
+  assert.equal(menuEl.style.top, "260px");
+
+  // Close and reopen at py=500 -> fits below (500+6+280=786 <= 792) -> opens down at 506px
+  h.window.__atom.openMenu(300, 540); // toggle closed
+  h.window.__atom.openMenu(300, 500);
+  assert.equal(menuEl.style.top, "506px");
+
+  // Fallback to 226 when offsetHeight is 0
+  h.window.__atom.openMenu(300, 500); // toggle closed
+  mockH = 0;
+  h.window.__atom.openMenu(300, 600);
+  assert.equal(menuEl.style.top, "374px");
+  h.window.__atom.destroy();
+});
+
+test("injected DEFAULT_SCALE and DEFAULT_SUB_SCALE restore sizes on fresh origin while localStorage wins when present", () => {
+  // Fresh origin (empty localStorage) restores injected defaults
+  const h1 = makeHarness({ defaultScale: 1.65, defaultSubScale: 0.75 });
+  assert.equal(h1.window.__atom.state.scale, 1.65);
+  assert.equal(h1.window.__atom.state.subScale, 0.75);
+  h1.window.__atom.destroy();
+
+  // localStorage wins over injected defaults so reload within probe window keeps recent changes
+  const h2 = makeHarness({
+    defaultScale: 2.1,
+    defaultSubScale: 1.4,
+    initialStorage: { "atom.scale": "0.8", "atom.subScale": "0.9" },
+  });
+  assert.equal(h2.window.__atom.state.scale, 0.8);
+  assert.equal(h2.window.__atom.state.subScale, 0.9);
+  h2.window.__atom.destroy();
+
+  // Null defaults fall back to localStorage
+  const h3 = makeHarness({
+    defaultScale: null,
+    defaultSubScale: null,
+    initialStorage: { "atom.scale": "1.25", "atom.subScale": "1.6" },
+  });
+  assert.equal(h3.window.__atom.state.scale, 1.25);
+  assert.equal(h3.window.__atom.state.subScale, 1.6);
+  h3.window.__atom.destroy();
 });

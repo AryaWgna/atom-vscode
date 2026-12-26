@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import select
@@ -101,8 +102,22 @@ THINKING_STALE_SEC = 20 * 60
 PRUNE_AFTER_SEC = 24 * 3600
 MTIME_GUARD_SEC = 0.05
 FIRST_RUN_SKIN = "v2"  # skin shown until the user picks one (must match FIRST_SKIN in atom_inject.js)
+# Size budget, in UTF-8 bytes, for build_bootstrap_script() (compacted atom_inject.js).
+# The bootstrap is registered with Page.addScriptToEvaluateOnNewDocument, so Chromium
+# parses and runs it on every page load in every Antigravity window, before the page's
+# own scripts, even on pages where Atom never mounts. It also goes out again over CDP
+# on every attach and reload. Keeping it small keeps that per-page cost negligible,
+# and it catches sprites or base64 data inlined by mistake: those must stay lazy
+# (__loadState / __loadSkin), and anything on demand belongs in atom_lab.js or
+# atom_swarm.js, which are only sent when needed. It is the project's own budget, not
+# a Chromium or Antigravity limit: raise it deliberately when a feature needs the room.
+# 36,000 -> 40,000 for the size sliders (PR #18).
+BOOTSTRAP_MAX_BYTES = 40_000
 HUB_URL = re.compile(r"^https?://(127\.0\.0\.1|localhost):\d+/")
 ATTACHABLE_TARGET_TYPES = ("page", "iframe", "webview")
+# DevTools discovery is local-only: never route it through a configured
+# HTTP proxy (urllib honors HTTP_PROXY by default).
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SWARM_DAEMON_RE = re.compile(r"^(?:monitor|narrator)(?:-\d+)?$", re.IGNORECASE)
 MENTION_RE = re.compile(r"@([a-z0-9][a-z0-9_-]{0,23})")
 _EDIT_TOOL_RE = re.compile(r"write_file|edit_file|replace_file_content|multi_replace|patch|delete", re.IGNORECASE)
@@ -803,6 +818,9 @@ class StateReader:
             "limitedModels": limited_models,
         }
 
+    def active_model_from_hook(self, force: bool = False) -> bool:
+        return bool(self._read_limits(time.time(), force=force).get("fromHook"))
+
     def snapshot(self, force: bool = False) -> tuple[str, str | None, tuple[str, float] | None]:
         """Read emotion.json at most once and return (base_state, mood, reaction)."""
         now = time.time()
@@ -1089,8 +1107,15 @@ def load_skin_catalog(assets_dir: Path | None = None) -> list[dict]:
     return catalog
 
 
+def _clamp_scale(val) -> float | None:
+    """Clamp a persisted or probed scale factor to [0.5, 3.0], or None if invalid."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+        return None
+    return round(min(3.0, max(0.5, float(val))), 2)
+
+
 def load_prefs(home: Path) -> dict:
-    """Read lightweight persisted UI preferences (selected skin) from prefs.json."""
+    """Read lightweight persisted UI preferences (selected skin and sizes) from prefs.json."""
     return read_json(home / "prefs.json")
 
 
@@ -1112,13 +1137,20 @@ def save_prefs(home: Path, data: dict) -> None:
             pass
 
 
-def build_bootstrap_script(skin_names: list[str] | None = None, default_skin: str | None = None) -> str:
-    """atom_inject.js with skin names and saved skin inlined; WebP sprites load on demand."""
+def build_bootstrap_script(
+    skin_names: list[str] | None = None,
+    default_skin: str | None = None,
+    default_scale: float | None = None,
+    default_sub_scale: float | None = None,
+) -> str:
+    """atom_inject.js with skin names and saved prefs inlined; WebP sprites load on demand."""
     names = load_skin_names() if skin_names is None else skin_names
     return (
         _compact_js(ROOT / "atom_inject.js")
         .replace("__ATOM_SKIN_NAMES__", json.dumps(names), 1)
         .replace('"__ATOM_DEFAULT_SKIN__"', json.dumps(default_skin or ""), 1)
+        .replace("__ATOM_DEFAULT_SCALE__", json.dumps(_clamp_scale(default_scale)), 1)
+        .replace("__ATOM_DEFAULT_SUB_SCALE__", json.dumps(_clamp_scale(default_sub_scale)), 1)
     )
 
 
@@ -1658,18 +1690,22 @@ class Atom:
         self.skin_variants: dict[str, tuple[list[str], str | None]] = {
             n: load_skin_variants(n, assets_dir) for n in self.skin_names
         }
+        self.any_variants = any(self.has_variants(n) for n in self.skin_names)
         self.skin_cache: dict[str, dict] = {}
         self.state_cache: dict[tuple[str, str | None, str], dict | None] = {}
         self.state = state or StateReader()
         prefs = load_prefs(self.state.home)
         raw_saved = prefs.get("skin")
         self.saved_skin: str | None = raw_saved if isinstance(raw_saved, str) and raw_saved in self.skin_names else None
+        self.saved_scale: float | None = _clamp_scale(prefs.get("scale"))
+        self.saved_sub_scale: float | None = _clamp_scale(prefs.get("subScale"))
         self.first_skin = FIRST_RUN_SKIN if FIRST_RUN_SKIN in self.skin_names else (self.skin_names[0] if self.skin_names else "atom")
-        self.script = build_bootstrap_script(self.skin_names, default_skin=self.saved_skin)
+        self.script = self._build_script()
         self.lab_script = build_lab_script(assets_dir)
         self.swarm_script = build_swarm_script()
         self.sessions: dict[str, str] = {}   # targetId -> sessionId
         self.session_skin: dict[str, str] = {}
+        self.session_sizes: dict[str, tuple[float, float]] = {}
         self.session_variant: dict[str, str | None] = {}
         self.session_ui_model: dict[str, str] = {}
         self.loaded_states: dict[str, set[str]] = {}
@@ -1692,6 +1728,7 @@ class Atom:
             int, tuple[tuple[str, str, str | None, str | None, bool], ...], tuple[str, ...]
         ] = (0, (), ())
         self.last_hook_model: str = ""
+        self.last_hook_model_sig: tuple[str, bool] = ("", False)
         self.last_preload = 0.0
 
     def has_variants(self, name: str) -> bool:
@@ -1730,6 +1767,26 @@ class Atom:
             tuple(m["id"] for m in swarm.get("messages", ())),
         )
 
+    def _build_script(self) -> str:
+        return build_bootstrap_script(
+            self.skin_names,
+            default_skin=self.saved_skin,
+            default_scale=self.saved_scale,
+            default_sub_scale=self.saved_sub_scale,
+        )
+
+    def _persist_prefs(self) -> None:
+        data: dict[str, object] = {}
+        if self.saved_skin is not None:
+            data["skin"] = self.saved_skin
+        if self.saved_scale is not None:
+            data["scale"] = self.saved_scale
+        if self.saved_sub_scale is not None:
+            data["subScale"] = self.saved_sub_scale
+        save_prefs(self.state.home, data)
+        self.script = self._build_script()
+        self._refresh_new_document_scripts()
+
     def _reset_session_view(self, sid: str, full: bool = False) -> None:
         self.ready_sessions.discard(sid)
         self.lab_sessions.discard(sid)
@@ -1739,6 +1796,7 @@ class Atom:
         self.preview_loaded.pop(sid, None)
         self.session_ui_model.pop(sid, None)
         self.session_variant.pop(sid, None)
+        self.session_sizes.pop(sid, None)
         if full:
             self.loading_sessions.pop(sid, None)
             self.session_skin.pop(sid, None)
@@ -1868,8 +1926,7 @@ class Atom:
         if session in self.probing_sessions or session not in self.sessions.values():
             return
         self.probing_sessions.add(session)
-        cur_skin = self.session_skin.get(session, "")
-        watch_model = (session in self.ready_sessions) and self.has_variants(cur_skin)
+        watch_model = self.any_variants
 
         def on_probe(result: dict) -> None:
             self.probing_sessions.discard(session)
@@ -1878,9 +1935,11 @@ class Atom:
             raw_val = ((result or {}).get("result") or {}).get("value")
             ui_model = ""
             fresh = False
+            raw_sizes = None
             if isinstance(raw_val, dict) and "n" in raw_val:
                 val = raw_val.get("n")
                 ui_model = str(raw_val.get("m") or "").strip()
+                raw_sizes = raw_val.get("sz")
                 fresh = bool(raw_val.get("f"))
             else:
                 val = raw_val
@@ -1896,8 +1955,30 @@ class Atom:
             if fresh:
                 self._reset_session_view(session)
 
+            if isinstance(raw_sizes, (list, tuple)) and len(raw_sizes) == 2:
+                sc = _clamp_scale(raw_sizes[0])
+                ssc = _clamp_scale(raw_sizes[1])
+                if sc is not None and ssc is not None:
+                    prev = self.session_sizes.get(session)
+                    self.session_sizes[session] = (sc, ssc)
+                    if prev is None:
+                        changed = False
+                        if self.saved_scale is None and sc != 1.0:
+                            self.saved_scale = sc
+                            changed = True
+                        if self.saved_sub_scale is None and ssc != 1.0:
+                            self.saved_sub_scale = ssc
+                            changed = True
+                        if changed:
+                            self._persist_prefs()
+                    elif prev != (sc, ssc):
+                        if sc != self.saved_scale or ssc != self.saved_sub_scale:
+                            self.saved_scale = sc
+                            self.saved_sub_scale = ssc
+                            self._persist_prefs()
+
             ui_changed = False
-            if watch_model and ui_model != self.session_ui_model.get(session, ""):
+            if watch_model and ui_model and ui_model != self.session_ui_model.get(session, ""):
                 self.session_ui_model[session] = ui_model
                 ui_changed = True
 
@@ -1906,9 +1987,7 @@ class Atom:
                     return
                 if (session in self.ready_sessions or (self.saved_skin is None and val != self.first_skin)) and val != self.saved_skin:
                     self.saved_skin = val
-                    save_prefs(self.state.home, {"skin": val})
-                    self.script = build_bootstrap_script(self.skin_names, default_skin=self.saved_skin)
-                    self._refresh_new_document_scripts()
+                    self._persist_prefs()
                 self.loading_sessions[session] = val
                 self.session_skin[session] = val
                 self.loaded_states[session] = set()
@@ -1952,6 +2031,7 @@ class Atom:
                 self.sent_limit = (bool(lim["activeLimited"]), lim["activeModel"], tuple(lim["limitedModels"]))
                 if lim.get("activeModel"):
                     self.last_hook_model = str(lim["activeModel"]).strip()
+                    self.last_hook_model_sig = (self.last_hook_model, self.state.active_model_from_hook())
                 self.ready_sessions.add(session)
                 self.last_resync[session] = 0.0 if (self.has_variants(val) and session not in self.session_ui_model) else now_mono
                 swarm = self.state.swarm_info()
@@ -1983,9 +2063,9 @@ class Atom:
                 self.last_resync[session] = now_mono
 
         expr = (
-            "window.__atom?{n:__atom.needSkin(),m:__atom.state.uiModel||'',f:!__atom.__p&&(__atom.__p=1)}:false"
+            "window.__atom?{n:__atom.needSkin(),m:(__atom.checkLimit&&__atom.checkLimit(),__atom.state.uiModel||''),sz:[__atom.state.scale,__atom.state.subScale],f:!__atom.__p&&(__atom.__p=1)}:false"
             if watch_model
-            else "window.__atom?{n:__atom.needSkin(),f:!__atom.__p&&(__atom.__p=1)}:false"
+            else "window.__atom?{n:__atom.needSkin(),sz:[__atom.state.scale,__atom.state.subScale],f:!__atom.__p&&(__atom.__p=1)}:false"
         )
         self.cdp.send(
             "Runtime.evaluate",
@@ -2143,11 +2223,15 @@ class Atom:
             changed = True
         lim = self.state.limit_info(force=force)
         hook_model = str(lim.get("activeModel") or "").strip()
-        if hook_model and hook_model != self.last_hook_model:
+        from_hook = self.state.active_model_from_hook(force=force)
+        if hook_model and (hook_model, from_hook) != self.last_hook_model_sig:
+            self.last_hook_model_sig = (hook_model, from_hook)
             self.last_hook_model = hook_model
             for session in list(self.ready_sessions):
                 skin = self.session_skin.get(session, "")
                 if self.has_variants(skin):
+                    if self.session_ui_model.get(session) and from_hook:
+                        continue
                     target_var = self._resolve_variant(skin, hook_model)
                     if target_var != self.session_variant.get(session):
                         self._switch_session_variant(session, skin, target_var)
@@ -2258,7 +2342,7 @@ def _discover_ws_url(port: int, app: subprocess.Popen, timeout: float = 15.0) ->
         if app.poll() is not None:
             return None
         try:
-            with urllib.request.urlopen(url, timeout=1.0) as resp:
+            with _NO_PROXY_OPENER.open(url, timeout=1.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 ws_url = data.get("webSocketDebuggerUrl")
                 if ws_url:

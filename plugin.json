@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "atom",
   "displayName": "Atom",
-  "version": "1.2.1",
-  "description": "A pixel mascot for Antigravity's prompt bar and CLI status line that reacts to your agent's work, moods, and per-model quota limits.",
+  "version": "1.3.0",
+  "description": "A pixel mascot for Antigravity CLI's status line (powered by plugin lifecycle hooks) that reacts to your agent's work, moods, and per-model quota limits.",
   "logo": "assets/logo.png",
   "author": {
     "name": "Arnav8452",

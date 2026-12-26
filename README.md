@@ -30,12 +30,22 @@
 </div>
 
 > [!NOTE]
-> **Fork & Credits:** This repository ([AryaWgna/atom-vscode](https://github.com/AryaWgna/atom-vscode)) is an open-source fork of **[Arnav8452/atom](https://github.com/Arnav8452/atom)** ([arnav8452.github.io/atom](https://arnav8452.github.io/atom/)) created by **[Arnav8452](https://github.com/Arnav8452)** and driven by the **[r/google_antigravity](https://www.reddit.com/r/google_antigravity/)** community (including [Omkar Joshi](https://github.com/OmkarJ212), [the-kringel](https://github.com/the-kringel), [Rohan Gadakh](https://github.com/rohangadakh), and all original skin ideators). All credit for Atom's art, animations, skins, hooks, and architecture belongs to the original authors.
+> **Fork & Credits:** This repository ([AryaWgna/atom-vscode](https://github.com/AryaWgna/atom-vscode)) is an open-source fork of **[Arnav8452/atom](https://github.com/Arnav8452/atom)** ([arnav8452.github.io/atom](https://arnav8452.github.io/atom/)) created by **[Arnav8452](https://github.com/Arnav8452)** and driven by the **[r/google_antigravity](https://www.reddit.com/r/google_antigravity/)** community (including [Omkar Joshi](https://github.com/OmkarJ212), [the-kringel](https://github.com/the-kringel), [Rohan Gadakh](https://github.com/rohangadakh), [Darul Qutni](https://github.com/DarulQutni-Q), [Lime](https://github.com/toxiclim3), and all original skin ideators). All credit for Atom's art, animations, skins, hooks, and architecture belongs to the original authors.
 >
 > **What this fork adds for VS Code Extension users:**
 > - **Antigravity VS Code Extension (`google.google-antigravity`) support:** Extends CDP target discovery & attachment in `atom_launch.py` to localhost `iframe` and `webview` targets (`127.0.0.1` / `localhost`), so Atom mounts directly onto the Antigravity sidebar prompt bar inside VS Code.
 > - **Automatic `Code.exe` fallback on Windows:** Automatically detects Microsoft VS Code (`Code.exe`) and creates a **`Visual Studio Code (Atom)`** launcher with the official VS Code icon when standalone `Antigravity.exe` is not installed (while staying 100% compatible with standalone Antigravity Desktop and `agy` CLI).
 > - **Optional Start-Menu-only install:** Pass `-NoDesktopShortcut` (or `ATOM_NO_DESKTOP_SHORTCUT=1`) to `install.ps1` to skip adding a Desktop shortcut.
+
+**New: Atom vs Clawd, the anime.** Two mascots, one fight, a lot of ink.
+[Watch it on YouTube](https://youtu.be/Hl_ehnupNNs). The next round is armed by the
+community: [nominate your MCP server or skill as a weapon](https://github.com/Arnav8452/atom/issues/new?title=Weapon%3A%20&labels=weapon&body=Project%20link%3A%0A%0AWhat%20it%20does%20as%20a%20weapon%20or%20power-up%3A%0A).
+
+<p align="center">
+  <a href="https://youtu.be/Hl_ehnupNNs"><img src="assets/film-poster-play.webp" alt="Watch Atom vs Clawd on YouTube: Clawd with glowing eyes faces Atom in a rainbow beanie" width="760"></a>
+  <br>
+  <sub>Unofficial fan parody. Not affiliated with or endorsed by Anthropic or Google.</sub>
+</p>
 
 **New: skins!** Right-click on Atom to open **Atom Lab** and explore the new skins :D
 (Atom V2, Cozy Chibi, base qt. and the Nobility Outfits). Want to make your own? See [MAKING_SKINS.md](MAKING_SKINS.md).
@@ -159,7 +169,7 @@ Install https://github.com/AryaWgna/atom-vscode for my OS and verify setup.
 > [!TIP]
 > Make sure Antigravity / VS Code is **fully quit** before launching the Atom shortcut - on **Windows/Linux** check the system tray and close all windows, and on **macOS** press `Cmd+Q` (or Quit from the Dock) instead of just closing the window.
 
-- **Linux:** Plugin `~/.gemini/config/plugins/atom` · Launcher `~/.local/share/applications/antigravity.desktop`
+- **Linux:** Plugin `~/.gemini/config/plugins/atom` · Launcher `~/.local/share/applications/antigravity.desktop` (pass `--separate-launcher` to `./install.sh` to add a separate `Antigravity (Atom)` entry instead)
   - Command: `curl -fsSL https://raw.githubusercontent.com/Arnav8452/atom/main/install.sh | bash`
 - **macOS:** Plugin `~/.gemini/config/plugins/atom` · Launcher `~/Applications/Antigravity (Atom).app`
   - Command: `curl -fsSL https://raw.githubusercontent.com/Arnav8452/atom/main/install.sh | bash`
@@ -391,7 +401,7 @@ flowchart LR
 
 - **Hooks (`plugin.json` + `hooks.json`):** Runs `python3 -S -I ./atom_hook.py <Event>` on 6 lifecycle events (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation`, `Stop`), writes per-conversation state/mood/limit JSON, and wakes the launcher via `notify.sock` (POSIX) or loopback UDP `notify.port` (Windows).
 - **In the CLI (`atom_status.py`):** `agy` runs it as its custom status line with the session state on stdin; it combines that with the same hook files and prints the bar or the big Atom. See [CLI.md](CLI.md#how-it-works).
-- **In-app rendering (`atom_launch.py` + `atom_inject.js`):** Launches Antigravity (or VS Code `Code.exe` on Windows / via `ANTIGRAVITY_BIN`) with `--remote-debugging-pipe` on every OS (Windows gets the pipe handles through `STARTUPINFO.lpReserved2`; `ATOM_WIN_DEVTOOLS=port` falls back to a loopback `--remote-debugging-port`), discovers localhost `page`, `iframe`, and `webview` targets (`127.0.0.1` / `localhost`), injects the `<36 KB` bootstrap, and streams WebP sprites lazily into pages mounting `[data-testid="agent-input-box"]` (lazily loading `atom_lab.js` and `atom_swarm.js` on demand).
+- **In-app rendering (`atom_launch.py` + `atom_inject.js`):** Launches Antigravity (or VS Code `Code.exe` on Windows / via `ANTIGRAVITY_BIN`) with `--remote-debugging-pipe` on every OS (Windows gets the pipe handles through `STARTUPINFO.lpReserved2`; `ATOM_WIN_DEVTOOLS=port` falls back to a loopback `--remote-debugging-port`), discovers localhost `page`, `iframe`, and `webview` targets (`127.0.0.1` / `localhost`), injects the `<40 KB` bootstrap, and streams WebP sprites lazily into pages mounting `[data-testid="agent-input-box"]` (lazily loading `atom_lab.js` and `atom_swarm.js` on demand).
 
 ## Project Layout
 
@@ -471,6 +481,13 @@ y≈222, so every state lines up. If a haze shows around the sprite, raise
 - **Isolated hooks:** `atom_hook.py` runs under `python3 -S -I` with empty stdout on `PreToolUse` so Antigravity's own permission controls remain untouched.
 - See [SECURITY.md](SECURITY.md) for reporting vulnerabilities privately via GitHub Security Advisories.
 
+### Terms of Service & Affiliation
+
+*Atom is an unofficial, open-source community project (MIT licensed) and is not affiliated with or endorsed by Google.*
+
+- **Plugin hooks & CLI (`agy`):** Uses only officially documented Antigravity extension points (plugin lifecycle hooks, the CLI custom `statusLine`, and `!` shell mode), which are explicitly permitted under Section 6 of the [Google Antigravity Additional Terms of Service](https://antigravity.google/terms).
+- **Desktop prompt-bar overlay (`atom_launch.py`):** Because desktop Antigravity does not currently expose a prompt-bar UI extension point, the optional standalone desktop launcher starts the unmodified Antigravity binary with Chromium's local `--remote-debugging-pipe` to render a read-only visual Shadow DOM overlay (and reads local `.system_generated` swarm metadata read-only). It never patches Antigravity binaries on disk, never accesses OAuth tokens or credentials, never proxies models or intercepts API traffic, and makes zero network calls. Note that runtime UI injection is an unofficial mechanism outside Section 6's listed supported interfaces; if you want strictly documented extension points only, use the [CLI / Marketplace plugin workflow](CLI.md) without `atom_launch.py`.
+
 ## Community & Credits
 
 **Original project:** Created by **[Arnav8452](https://github.com/Arnav8452)** at **[Arnav8452/atom](https://github.com/Arnav8452/atom)** ([arnav8452.github.io/atom](https://arnav8452.github.io/atom/)).
@@ -492,7 +509,7 @@ ideas, art, memes and testing all come from there.
 | Atomic Neon Cat | [the-kringel](https://github.com/the-kringel), who also made it |
 | The Mad Scientist | [Omkar Joshi](https://github.com/OmkarJ212), who also made it |
 
-**Contributors:** [Rohan Gadakh](https://github.com/rohangadakh) · [Omkar Joshi](https://github.com/OmkarJ212) (swarm mini-Atoms, The Mad Scientist skin, the pixel-art Atom Lab curtain and the atom-skin-creator agent skill) · [the-kringel](https://github.com/the-kringel) (Atomic Neon Cat skin and its orbiting electrons, the Windows DevTools pipe that closes the open debug port, and fixes for false quota alerts, stale reload scripts and leftover temp files)
+**Contributors:** [Rohan Gadakh](https://github.com/rohangadakh) (Alt+click left/right toggle, the already-running-without-debugging warning, Microsoft Store Python support in `install.ps1`, and the README layout and install guide) · [Omkar Joshi](https://github.com/OmkarJ212) (swarm mini-Atoms, The Mad Scientist skin, the pixel-art Atom Lab curtain and the atom-skin-creator agent skill) · [the-kringel](https://github.com/the-kringel) (Atomic Neon Cat skin and its orbiting electrons, the Windows DevTools pipe that closes the open debug port, and fixes for false quota alerts, stale reload scripts and leftover temp files) · [Darul Qutni](https://github.com/DarulQutni-Q) (local DevTools discovery that bypasses a configured proxy) · [Lime](https://github.com/toxiclim3) (Main and Subagent size sliders in the right-click menu)
 
 **Edge cases:** [u/Altruistic-Friend372](https://www.reddit.com/user/Altruistic-Friend372/)
 

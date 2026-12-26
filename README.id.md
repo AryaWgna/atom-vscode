@@ -61,7 +61,7 @@
 | Aksi | Fungsi |
 | ---- | ------ |
 | **Klik kiri** | Membuat Atom **joget (`dance`)** (saat sedang tenang dan tidak tidur) |
-| **Klik kanan** | Membuka **Atom Lab** untuk melihat & mengganti skin |
+| **Klik kanan** | Membuka menu untuk **Atom Lab** (ganti skin) serta slider ukuran **Main & Subagent** hingga `300%` |
 | **`Alt + Klik`** | Memindahkan Atom antara sisi **kiri** dan **kanan** kotak prompt |
 | **`Shift + Klik`** | Mengganti skin secara cepat (jika ada lebih dari satu skin di `assets/`) |
 
@@ -218,7 +218,7 @@ flowchart LR
 ```
 
 - **Hooks (`plugin.json` + `hooks.json`):** Menjalankan `atom_hook.py` pada 6 event lifecycle (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation`, `Stop`), menulis file state JSON per percakapan, lalu membangunkan launcher lewat `notify.sock` (POSIX) atau loopback UDP `notify.port` (Windows).
-- **Render di dalam aplikasi (`atom_launch.py` + `atom_inject.js`):** Menjalankan Antigravity atau VS Code (`Code.exe`) dengan `--remote-debugging-pipe` (tanpa membuka port TCP), menemukan target localhost (`page`, `iframe`, `webview`) di `127.0.0.1` / `localhost`, lalu menyuntikkan script `<36 KB` yang hanya aktif pada halaman dengan `[data-testid="agent-input-box"]`.
+- **Render di dalam aplikasi (`atom_launch.py` + `atom_inject.js`):** Menjalankan Antigravity atau VS Code (`Code.exe`) dengan `--remote-debugging-pipe` (tanpa membuka port TCP), menemukan target localhost (`page`, `iframe`, `webview`) di `127.0.0.1` / `localhost`, lalu menyuntikkan script `<40 KB` yang hanya aktif pada halaman dengan `[data-testid="agent-input-box"]`.
 
 ## Keamanan & Privasi
 
@@ -244,7 +244,7 @@ Atom digerakkan oleh komunitas [r/google_antigravity](https://www.reddit.com/r/g
 | Atomic Neon Cat | [the-kringel](https://github.com/the-kringel) |
 | The Mad Scientist | [Omkar Joshi](https://github.com/OmkarJ212) |
 
-**Kontributor proyek asli:** [Rohan Gadakh](https://github.com/rohangadakh) · [Omkar Joshi](https://github.com/OmkarJ212) · [the-kringel](https://github.com/the-kringel) · [u/Altruistic-Friend372](https://www.reddit.com/user/Altruistic-Friend372/) · [u/aalopaneer](https://www.reddit.com/r/google_antigravity/s/SxwERtnMvt)
+**Kontributor proyek asli:** [Rohan Gadakh](https://github.com/rohangadakh) · [Omkar Joshi](https://github.com/OmkarJ212) · [the-kringel](https://github.com/the-kringel) · [Darul Qutni](https://github.com/DarulQutni-Q) · [Lime](https://github.com/toxiclim3) · [u/Altruistic-Friend372](https://www.reddit.com/user/Altruistic-Friend372/) · [u/aalopaneer](https://www.reddit.com/r/google_antigravity/s/SxwERtnMvt)
 
 ## Pengujian (Tests)
 
